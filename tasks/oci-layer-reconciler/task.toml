@@ -1,0 +1,25 @@
+schema_version = "1.4"
+artifacts = []
+
+[task]
+name = "cobalt/oci-layer-reconciler"
+version = "1.0.3"
+authors = [{ name = "Cobalt-AI" }]
+
+[metadata]
+difficulty = "hard"
+category = "systems"
+tags = ["oci", "overlayfs", "security", "algorithms"]
+
+[verifier]
+timeout_sec = 900.0
+
+[agent]
+timeout_sec = 5400.0
+
+[environment]
+network_mode = "no-network"
+allow_internet = false
+build_timeout_sec = 900.0
+cpus = 2
+memory_mb = 4096
