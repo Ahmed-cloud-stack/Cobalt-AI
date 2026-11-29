@@ -1,0 +1,1 @@
+{"parameters":{"rate":0.17,"signal_variance":2.3,"noise_scale":0.8},"rows":[{"tick":-7,"y":1.2,"sd":1.0,"panel":"cal"},{"tick":-2,"y":-0.3,"sd":0.7},{"tick":0,"y":0.8,"sd":1.0,"panel":"cal"},{"tick":9,"y":1.7,"sd":0.5}]}
