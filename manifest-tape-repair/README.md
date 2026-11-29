@@ -1,12 +1,12 @@
-# cobalt/manifest-tape-repair
+# Manifest tape repair
 
 ## Summary
 
-Repair a manifest tape validation and reporting tool. The deployed `/app/tape_repair.py` only writes a placeholder. Implement full manifest validation, entry filtering, and structured report generation per the specification.
+The installed tool is a placeholder: it reads the input JSON and writes a fixed line instead of a report. Replace it with a program that repairs the manifest and writes the report described in `instruction.md`.
 
 ## What the agent sees
 
-- `/app/tape_repair.py` - a stub that loads JSON from `sys.argv[1]` and writes "report\n" to `sys.argv[2]`
+- `/app/tape_repair.py` - a starter that reads the input file and writes a placeholder to the output path
 - `/app/sample.json` - a valid example manifest with schema=5, two entries, and two segments
 - Python 3.12 standard library, offline, 4096 MiB memory, 60-second per-input
   limit (the verifier has a 900-second overall timeout)
@@ -23,7 +23,7 @@ Repair a manifest tape validation and reporting tool. The deployed `/app/tape_re
 - Drop invalid entries, logging original indices (up to 39999)
 - Compute final manifest errors (invalid-root, bad-schema, no-entries, bad-mediaType, bad-digests, bad-entry-URI, segment-URI-prefix, entry-N)
 - Produce report with status, log, errors, entries (total, byError), digests (total, byAlgorithm), checksum
-- All integer outputs as canonical decimal strings (zero as "0")
+- Emit integer totals as canonical decimal strings (zero as `"0"`)
 
 ## What makes it hard
 
@@ -45,9 +45,8 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
 
 ## Checks run
 
-1. **Patch budget** - at most 150 changed lines in `tape_repair.py` (unified_diff, n=0, excluding headers)
-2. **Sample artifact** - output on `/app/sample.json` matches expected fingerprint
-3. **Held-out cases** - multiple test manifests covering:
+1. **Sample artifact** - output on `/app/sample.json` matches the expected report
+2. **Held-out cases** - test manifests covering:
    - Valid manifests with various schemas and entries
    - Invalid schema (out of range, non-integer, missing)
    - Invalid entries (missing fields, bad types, bad lengths, URI conflicts)
