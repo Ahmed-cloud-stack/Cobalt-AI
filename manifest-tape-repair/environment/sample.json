@@ -1,0 +1,24 @@
+{
+  "schema": 5,
+  "entries": [
+    {
+      "uri": "https://example.com/asset1",
+      "mediaType": "application/json",
+      "digests": {
+        "sha256": "1234567890",
+        "md5": "987654321"
+      }
+    },
+    {
+      "uri": "https://example.com/asset2",
+      "mediaType": "text/plain",
+      "digests": {
+        "sha256": "5555555555"
+      }
+    }
+  ],
+  "segments": [
+    "https://example.com/other/path",
+    "https://different.com/asset1/file"
+  ]
+}

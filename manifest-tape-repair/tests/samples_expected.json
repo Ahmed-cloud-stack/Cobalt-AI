@@ -1,0 +1,21 @@
+{
+  "sample.json": {
+    "checksum": "7777777766",
+    "digests": {
+      "byAlgorithm": {
+        "md5": "987654321",
+        "sha256": "6790123445"
+      },
+      "total": "7777777766"
+    },
+    "entries": {
+      "byError": {},
+      "total": "2"
+    },
+    "errors": [],
+    "log": [
+      "schema=5"
+    ],
+    "status": 0
+  }
+}
