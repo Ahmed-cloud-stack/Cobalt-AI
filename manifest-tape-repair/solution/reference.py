@@ -3,6 +3,8 @@
 Reads a JSON manifest from argv[1] and writes the repaired report to argv[2].
 The behaviour follows the public instruction exactly.
 """
+import bisect
+from array import array
 import json
 import re
 import sys
@@ -50,11 +52,91 @@ def drop_reason(entry, segments):
             return "bad-digests"
         if not valid_decimal(value):
             return "bad-digests"
+    size = entry.get("size")
+    if not is_json_integer(size) or not 1 <= size <= 1024:
+        return "bad-size"
     prefix = base + "/"
-    for segment in segments:
-        if segment.startswith(prefix):
-            return "segment-URI-prefix"
+    position = bisect.bisect_left(segments, prefix)
+    if position < len(segments) and segments[position].startswith(prefix):
+        return "segment-URI-prefix"
     return None
+
+
+def select_candidates(candidates, byte_limit):
+    children = [{}]
+    best_entry = [None]
+    for index, base, size in candidates:
+        node = 0
+        for component in base.split("/"):
+            child = children[node].get(component)
+            if child is None:
+                child = len(children)
+                children[node][component] = child
+                children.append({})
+                best_entry.append(None)
+            node = child
+        candidate = (size, index)
+        if best_entry[node] is None or candidate < best_entry[node]:
+            best_entry[node] = candidate
+
+    plan_kind = bytearray([0])
+    plan_left = array("I", [0])
+    plan_right = array("I", [0])
+    tables = [None] * len(children)
+    stack = [(0, False)]
+    while stack:
+        node, visited = stack.pop()
+        if not visited:
+            stack.append((node, True))
+            stack.extend((child, False) for child in children[node].values())
+            continue
+
+        table = {0: (0, 0)}
+        for component in sorted(children[node]):
+            child_table = tables[children[node][component]]
+            combined = {}
+            table_states = sorted(table)
+            child_states = sorted(child_table)
+            for used in table_states:
+                count, plan = table[used]
+                for child_used in child_states:
+                    total = used + child_used
+                    if total > byte_limit:
+                        continue
+                    child_count, child_plan = child_table[child_used]
+                    combined_count = count + child_count
+                    previous = combined.get(total)
+                    if previous is None or combined_count > previous[0]:
+                        plan_kind.append(2)
+                        plan_left.append(plan)
+                        plan_right.append(child_plan)
+                        combined[total] = (combined_count, len(plan_kind) - 1)
+            table = combined
+
+        candidate = best_entry[node]
+        if candidate is not None:
+            size, index = candidate
+            if size <= byte_limit:
+                previous = table.get(size)
+                if previous is None or previous[0] <= 1:
+                    plan_kind.append(1)
+                    plan_left.append(index)
+                    plan_right.append(0)
+                    table[size] = (1, len(plan_kind) - 1)
+        tables[node] = table
+
+    used = min(tables[0], key=lambda size: (-tables[0][size][0], size))
+    selected = set()
+    plan_stack = [tables[0][used][1]]
+    while plan_stack:
+        plan_id = plan_stack.pop()
+        if plan_id == 0:
+            continue
+        if plan_kind[plan_id] == 1:
+            selected.add(plan_left[plan_id])
+        else:
+            plan_stack.extend((plan_left[plan_id], plan_right[plan_id]))
+    return selected, used
 
 
 def empty_report(errors, checksum):
@@ -63,7 +145,7 @@ def empty_report(errors, checksum):
         "status": 3,
         "log": ["schema=invalid"],
         "errors": errors,
-        "entries": {"total": "0", "byError": {}},
+        "entries": {"total": "0", "bytes": "0", "byError": {}},
         "digests": {"total": "0", "byAlgorithm": {}},
         "checksum": canonical(checksum),
     }
@@ -110,17 +192,38 @@ def build_report(document):
     else:
         errors.add("invalid-segments")
 
-    kept = []
-    by_error = {}
+    segments.sort()
+
+    raw_byte_limit = document.get("byteLimit")
+    if is_json_integer(raw_byte_limit) and 0 <= raw_byte_limit <= 1024:
+        byte_limit = raw_byte_limit
+    else:
+        byte_limit = 0
+        errors.add("invalid-byteLimit")
+
+    candidates = []
+    dropped = {}
     for index, entry in enumerate(entries):
         reason = drop_reason(entry, segments)
         if reason is None:
-            kept.append(entry)
-            continue
+            candidates.append((index, entry["uri"].rstrip("/"), entry["size"]))
+        else:
+            dropped[index] = reason
+
+    selected, selected_bytes = select_candidates(candidates, byte_limit)
+    for index, _, _ in candidates:
+        if index not in selected:
+            dropped[index] = "entry-not-selected"
+
+    for index, reason in sorted(dropped.items()):
         errors.add(reason)
-        by_error[reason] = by_error.get(reason, 0) + 1
         if index < 40000:
             log.append("entry-" + str(index))
+
+    kept = [entry for index, entry in enumerate(entries) if index in selected]
+    by_error = {}
+    for reason in dropped.values():
+        by_error[reason] = by_error.get(reason, 0) + 1
 
     if not kept:
         errors.add("no-entries")
@@ -140,6 +243,7 @@ def build_report(document):
         "errors": ordered_errors,
         "entries": {
             "total": canonical(len(kept)),
+            "bytes": canonical(selected_bytes),
             "byError": {key: canonical(value) for key, value in by_error.items()},
         },
         "digests": {

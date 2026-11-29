@@ -1,9 +1,11 @@
 {
   "schema": 5,
+  "byteLimit": 3,
   "entries": [
     {
       "uri": "https://example.com/asset1",
       "mediaType": "application/json",
+      "size": 1,
       "digests": {
         "sha256": "1234567890",
         "md5": "987654321"
@@ -12,6 +14,7 @@
     {
       "uri": "https://example.com/asset2",
       "mediaType": "text/plain",
+      "size": 2,
       "digests": {
         "sha256": "5555555555"
       }

@@ -5,27 +5,31 @@ expected_sha256.json and samples_expected.json, produced by generate.py.
 """
 
 
-def entry(uri="https://a/b", media="x", digests=None):
+def entry(uri="https://a/b", media="x", digests=None, size=1):
     return {
         "uri": uri,
         "mediaType": media,
         "digests": {"sha256": "1"} if digests is None else digests,
+        "size": size,
     }
 
 
 def public_sample():
     return {
         "schema": 5,
+        "byteLimit": 3,
         "entries": [
             {
                 "uri": "https://example.com/asset1",
                 "mediaType": "application/json",
                 "digests": {"sha256": "1234567890", "md5": "987654321"},
+                "size": 1,
             },
             {
                 "uri": "https://example.com/asset2",
                 "mediaType": "text/plain",
                 "digests": {"sha256": "5555555555"},
+                "size": 2,
             },
         ],
         "segments": [
@@ -162,6 +166,44 @@ def held_out():
     cases.append(("entry-digests-zero", {
         "schema": 4, "entries": [entry(digests={"sha256": "0"})], "segments": [],
     }))
+    cases.append(("entry-size-missing", {
+        "schema": 4,
+        "entries": [{"uri": "https://a/b", "mediaType": "x", "digests": {"sha256": "1"}}],
+        "segments": [],
+    }))
+    cases.append(("entry-size-invalid", {
+        "schema": 4,
+        "entries": [entry(size=True)],
+        "segments": [],
+    }))
+    cases.append(("entry-size-too-large", {
+        "schema": 4,
+        "entries": [entry(size=1025)],
+        "segments": [],
+    }))
+    cases.append(("budget-invalid", {
+        "schema": 4,
+        "byteLimit": True,
+        "entries": [entry()],
+        "segments": [],
+    }))
+    cases.append(("budget-out-of-range", {
+        "schema": 4,
+        "byteLimit": 1025,
+        "entries": [entry()],
+        "segments": [],
+    }))
+    cases.append(("budget-missing", {
+        "schema": 4,
+        "entries": [entry()],
+        "segments": [],
+    }))
+    cases.append(("budget-zero", {
+        "schema": 4,
+        "byteLimit": 0,
+        "entries": [entry()],
+        "segments": [],
+    }))
 
     cases.append(("segment-prefix-conflict", {
         "schema": 4,
@@ -218,6 +260,101 @@ def held_out():
         "segments": ["https://a/b/c"],
     }))
 
+    cases.append(("prefix-select-descendants", {
+        "schema": 4,
+        "entries": [
+            entry("https://tree.example/root"),
+            entry("https://tree.example/root/a"),
+            entry("https://tree.example/root/b"),
+            entry("https://other.example/standalone"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-select-tie-parent", {
+        "schema": 4,
+        "entries": [
+            entry("https://tree.example/root"),
+            entry("https://tree.example/root/leaf"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-tie-smaller-descendant", {
+        "schema": 4,
+        "byteLimit": 2,
+        "entries": [
+            entry("https://tree.example/root", digests={"sha256": "11"}, size=2),
+            entry("https://tree.example/root/leaf", digests={"sha256": "22"}, size=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-tie-equal-size-parent", {
+        "schema": 4,
+        "byteLimit": 2,
+        "entries": [
+            entry("https://tree.example/root", digests={"sha256": "11"}, size=2),
+            entry("https://tree.example/root/leaf", digests={"sha256": "22"}, size=2),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-duplicate-base", {
+        "schema": 4,
+        "entries": [
+            entry("https://tree.example/root///", digests={"sha256": "11"}),
+            entry("https://tree.example/root", digests={"sha256": "22"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-duplicate-size", {
+        "schema": 4,
+        "byteLimit": 1,
+        "entries": [
+            entry("https://tree.example/root", digests={"sha256": "11"}, size=4),
+            entry("https://tree.example/root///", digests={"sha256": "22"}, size=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-nested-optimum", {
+        "schema": 4,
+        "entries": [
+            entry("https://tree.example/root"),
+            entry("https://tree.example/root/a"),
+            entry("https://tree.example/root/a/one"),
+            entry("https://tree.example/root/a/two"),
+            entry("https://tree.example/root/b"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("prefix-budget-choice", {
+        "schema": 4,
+        "byteLimit": 4,
+        "entries": [
+            entry("https://tree.example/root", digests={"sha256": "1"}, size=4),
+            entry("https://tree.example/root/a", digests={"sha256": "2"}, size=2),
+            entry("https://tree.example/root/b", digests={"sha256": "3"}, size=2),
+        ],
+        "segments": [],
+    }))
+    cases.append(("budget-min-bytes", {
+        "schema": 4,
+        "byteLimit": 5,
+        "entries": [
+            entry("https://a/one", digests={"sha256": "1"}, size=4),
+            entry("https://a/two", digests={"sha256": "2"}, size=3),
+            entry("https://a/three", digests={"sha256": "30"}, size=2),
+            entry("https://a/four", digests={"sha256": "40"}, size=2),
+        ],
+        "segments": [],
+    }))
+    cases.append(("budget-sibling-stable-tie", {
+        "schema": 4,
+        "byteLimit": 1,
+        "entries": [
+            entry("https://a/z", digests={"sha256": "80"}),
+            entry("https://a/a", digests={"sha256": "10"}),
+        ],
+        "segments": [],
+    }))
+
     cases.append(("large-digests", {
         "schema": 7,
         "entries": [
@@ -233,6 +370,53 @@ def held_out():
     cases.append(("arbitrary-precision-digest", {
         "schema": 7,
         "entries": [entry(digests={"sha256": "1" + "0" * 5000 + "7"})],
+        "segments": [],
+    }))
+
+    count = 50000
+    indexed_entries = [
+        entry(f"https://items.example/id{index:05d}", digests={"sha256": "1"})
+        for index in range(count)
+    ]
+    indexed_segments = [
+        f"https://segments.example/id{index:05d}/leaf"
+        for index in range(count)
+    ]
+    cases.append(("prefix-index-stress", {
+        "schema": 7,
+        "entries": indexed_entries,
+        "segments": indexed_segments,
+    }))
+
+    group_count = 16000
+    prefix_entries = []
+    for index in range(group_count):
+        base = f"https://forest.example/group{index:05d}"
+        prefix_entries.extend((
+            entry(base, digests={"sha256": "1"}),
+            entry(base + "/a", digests={"sha256": "2"}),
+            entry(base + "/b", digests={"sha256": "3"}),
+        ))
+    cases.append(("prefix-selection-stress", {
+        "schema": 7,
+        "byteLimit": 1024,
+        "entries": prefix_entries,
+        "segments": [],
+    }))
+
+    dense_groups = 48
+    dense_entries = []
+    for group in range(dense_groups):
+        base = f"https://dense.example/group{group:03d}"
+        dense_entries.append(entry(base, digests={"sha256": "1"}, size=1024))
+        for size in range(1, 1025):
+            dense_entries.append(entry(
+                f"{base}/v{size:04d}", digests={"sha256": "1"}, size=size
+            ))
+    cases.append(("budget-dp-stress", {
+        "schema": 7,
+        "byteLimit": 1024,
+        "entries": dense_entries,
         "segments": [],
     }))
 
@@ -263,11 +447,15 @@ def held_out():
         uri = f"https://example.com/item{index}"
         if index % 1000 == 0:
             uri = "https://blocked.example/root"
-        large.append(entry(uri, "application/octet-stream", {"sha256": str(index)}))
+        large.append(entry(uri, "application/octet-stream", {"sha256": "1"}))
     segments = [f"https://other.example/seg{index}" for index in range(200)]
     segments.append("https://blocked.example/root/file")
     cases.append(("stress-16000", {
         "schema": 6, "entries": large, "segments": segments,
     }))
+
+    for label, document in cases:
+        if label != "budget-missing" and isinstance(document, dict):
+            document.setdefault("byteLimit", 1024)
 
     return cases

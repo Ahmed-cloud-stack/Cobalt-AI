@@ -7,7 +7,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 ## What the agent sees
 
 - `/app/tape_repair.py` - a starter that reads the input file and writes a placeholder to the output path
-- `/app/sample.json` - a valid example manifest with schema=5, two entries, and two segments
+- `/app/sample.json` - a valid example manifest with schema=5, two entries,
+  two segments, and a byte limit of 3
 - Python 3.12 standard library, offline, 4096 MiB memory, 60-second per-input
   limit (the verifier has a 900-second overall timeout)
 - CLI: `python3 -I -S /app/tape_repair.py INPUT OUTPUT`
@@ -15,14 +16,19 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 ## What the agent must get right
 
 - Parse and validate the manifest structure (schema, entries, segments)
+- Validate the byte limit and each entry's size before selection
 - Validate schema version is integer 3-7; otherwise mark invalid and status=3
 - Validate each entry has uri, mediaType, digests with correct types and constraints
 - Drop an entry when its URI base (with trailing "/" characters removed)
   followed by "/" is a prefix of any retained segment
 - Verify digest algorithm names (2-32 chars) and values (non-negative integer strings)
 - Drop invalid entries, logging original indices (up to 39999)
-- Compute final manifest errors (invalid-root, bad-schema, no-entries, bad-mediaType, bad-digests, bad-entry-URI, segment-URI-prefix, entry-N)
+- Choose the largest prefix-free set of valid entry URIs that fits the byte
+  limit, with deterministic tie-breaking
+- Compute final manifest errors, including `entry-not-selected` for candidates
+  omitted by the maximum-cardinality selection
 - Produce report with status, log, errors, entries (total, byError), digests (total, byAlgorithm), checksum
+- Report the selected entries' total size as `entries.bytes`
 - Emit integer totals as canonical decimal strings (zero as `"0"`)
 
 ## What makes it hard
@@ -31,9 +37,14 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - Error identifiers must be sorted and unique in the final `errors` array
 - The `byError` map counts errors per entry in the *repaired* manifest, not the original
 - Digest values are strings but must be summed as integers
+- The byte limit makes selection a bounded knapsack over URI-prefix subtrees
 - Checksum formula combines error name lengths and total digest sum modulo 2^64
 - Logging only first 40000 dropped entries requires careful index tracking
 - Segment URI prefix check uses the base URI (after rstrip("/")) + "/"
+- Efficiently handles up to 50,000 entries and 50,000 segments without
+  repeatedly scanning the full segment list for each entry
+- Prefix conflicts between entries require a tree-based maximum selection;
+  greedily keeping every individually valid entry is not sufficient
 
 ## How the answers are produced
 
@@ -54,9 +65,16 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
    - Segment URI prefix conflicts
    - Empty entries list
    - Large manifests near limits (16000 entries, large digests)
+   - 50,000 entries and 50,000 segments requiring an indexed prefix check
+   - A 1024-byte selection capacity across up to 49,200 competing entries
+   - Nested and duplicate URI bases, byte limits, and tie-breaking in the
+     maximum-cardinality selection
    - A 5002-digit digest, beyond Python's default integer conversion limit
    - Error identifier sorting and uniqueness
    - Checksum computation
+- Harbor controls: Oracle reward 1 and NOP reward 0.
+- v1.6.0 calibration: five fresh blind attempts scored 0, 0, 0, 1, 0.
+  Timeout-only failures were repeated on a quiet runner and reproduced.
 
 ## Running it
 

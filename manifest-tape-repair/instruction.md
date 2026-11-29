@@ -8,11 +8,16 @@ Run it with `python3 -I -S /app/tape_repair.py INPUT OUTPUT`. Use Python 3.12
 and its standard library. The program may read `INPUT` and write `OUTPUT`. It
 runs offline with a 4096 MiB address-space limit and a 60-second wall-clock
 limit per input document.
+Inputs may contain up to 50,000 entries and 50,000 string segments. The
+`byteLimit` is at most 1024 and each entry size is at most 1024. The program must
+finish within the stated time limit at those sizes; avoid comparing every
+entry with every segment. The maximum-count performance cases use URI and
+segment strings no longer than 64 characters.
 
 ## Input
 
 `INPUT` is one JSON value. It is normally an object with the keys `schema`,
-`entries`, and `segments`; other keys are ignored.
+`entries`, `segments`, and `byteLimit`; other keys are ignored.
 
 - `schema`: a JSON integer in `[3, 7]`. JSON booleans and floats are not
   integers.
@@ -25,13 +30,18 @@ limit per input document.
     `0`, or a non-zero ASCII digit sequence with no leading zero and no sign.
 - `segments`: an array. String elements participate in prefix checks.
   Non-string elements are discarded and reported.
+- `byteLimit`: a JSON integer from 0 to 1024. Booleans and floats are not
+  integers.
+- Each entry also has `size`, a JSON integer from 1 to 1024. Booleans and
+  floats are not integers.
 
 ## Repair rules
 
 1. If the root is not a JSON object, the report has `status` 3, `log`
    `["schema=invalid"]`, `errors` `["invalid-root"]`, zero entry and digest
-   totals, an empty `byError` map, and the checksum computed by the formula
-   below. No other error identifiers are added in this case.
+   totals, zero `entries.bytes`, an empty `byError` map, and the checksum
+   computed by the formula below. No other error identifiers are added in
+   this case.
 2. Otherwise repair the object as follows.
    - `schema`: keep an integer in `[3, 7]` and set `status` 0. Otherwise set
      `status` 3. Add `bad-schema` if the value is an integer outside the range;
@@ -50,10 +60,31 @@ limit per input document.
         length outside `[1, 256]`.
      4. `bad-digests`: `digests` is missing, is not an object, is empty, or
         contains a key or value that is not valid as defined above.
-     5. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
+     5. `bad-size`: `size` is missing or is not an integer in `[1, 1024]`.
+     6. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
         least one retained string segment.
-   - Keep valid entries unchanged. Add `no-entries` whenever the repaired
-     entry array is empty.
+     Keep entries that pass these checks unchanged as candidates.
+     - From the candidates, choose a maximum-size set whose total `size` does
+       not exceed `byteLimit`, and in which no two URI bases are equal or have
+       one base followed by `/` as a prefix of the other. Each base may
+       contribute at most one entry.
+     - Compare selections by entry count first, then by smaller total size.
+       For the remaining ties, split bases on `/` into trie components; empty
+       components are significant. At each trie node, consider child
+       subtrees in lexicographic component order. Build each exact-size table
+       by combining existing states in ascending used-size order in the outer
+       loop and child states in ascending used-size order in the inner loop,
+       retaining the first state on an exact tie. Then compare selecting one candidate at the
+       current node with the child-subtree choices; if count and size are equal,
+       prefer the current node. At an exact-base duplicate, select the candidate
+       with the smallest size, then the smallest original index. These rules
+       define the unique selection. Drop every other candidate with reason
+       `entry-not-selected`.
+       The capacity is bounded at 1024; evaluating every subset is not
+       practical at the stated entry limit.
+     - If `byteLimit` is missing or invalid, add `invalid-byteLimit` and use
+       zero for selection.
+     Add `no-entries` whenever the repaired entry array is empty.
 3. `errors` is the sorted, duplicate-free array of every error identifier
    collected above, including the per-entry drop reasons.
 4. `log` starts with `schema=N` for a valid schema or `schema=invalid`
@@ -71,6 +102,8 @@ Write one JSON object with exactly these keys:
 - `entries`: an object with:
   - `total`: the number of kept entries, as a canonical unsigned decimal
     string.
+  - `bytes`: the sum of `size` for kept entries, as a canonical unsigned
+    decimal string.
   - `byError`: an object mapping each drop reason that occurred to the number
     of dropped entries with that reason, as canonical unsigned decimal
     strings. Omit reasons with a zero count. Structural errors are not
