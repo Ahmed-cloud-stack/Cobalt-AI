@@ -1,9 +1,9 @@
 schema_version = "1.4"
-artifacts = ["/app/tape_repair.py", "/app/output/sample.json"]
+artifacts = ["/app"]
 
 [task]
 name = "cobalt/manifest-tape-repair"
-version = "2.0.1"
+version = "2.0.2"
 authors = [{ name = "Cobalt-AI" }]
 
 [metadata]

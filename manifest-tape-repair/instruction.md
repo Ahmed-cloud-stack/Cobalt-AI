@@ -20,7 +20,8 @@ use URI and segment strings no longer than 64 characters.
 During held-out verification, the program runs as unprivileged UID 65534.
 Ensure the program and any files it reads are readable by that account and
 their parent directories are traversable. The input file is read-only; the
-output file's parent directory is writable.
+output file's parent directory is writable. The separate verifier receives
+the complete `/app` directory, so keep any supporting files there.
 
 ## Input
 

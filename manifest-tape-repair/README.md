@@ -10,6 +10,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - `/app/sample.json` - a valid example manifest with schema=5, two entries,
   two segments, a byte limit of 3, an index limit of 4, and a digest limit of
   3. Both entries share index group 0, and the second requires the first.
+- The complete `/app` directory, including the program and any supporting
+  files placed there, is transferred to the separate verifier.
 - Python 3.12 standard library, offline, 4096 MiB memory, 60-second per-input
   limit (the verifier has a 900-second overall timeout)
 - Held-out runs execute as unprivileged UID 65534; the program and its
@@ -123,6 +125,10 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   dedicated verifier image and collects the submitted program and sample
   report as artifacts so the isolated verifier can access them. Harbor ran
   the separate-verifier controls successfully: Oracle 1, NOP 0.
+- Version 2.0.2 collects the complete `/app` directory rather than only the
+  main script and sample report. This keeps the separate verifier compatible
+  with solutions that use readable supporting files under `/app`. Re-run
+  Harbor controls passed: Oracle 1, NOP 0.
 
 ## Running it
 
