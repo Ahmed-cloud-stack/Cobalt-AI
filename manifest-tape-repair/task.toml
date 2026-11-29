@@ -3,7 +3,7 @@ artifacts = []
 
 [task]
 name = "cobalt/manifest-tape-repair"
-version = "1.9.0"
+version = "2.0.0"
 authors = [{ name = "Cobalt-AI" }]
 
 [metadata]
@@ -13,6 +13,7 @@ tags = ["validation", "json", "canonicalization", "python-stdlib"]
 
 [verifier]
 timeout_sec = 900.0
+environment_mode = "separate"
 
 [agent]
 timeout_sec = 5400.0

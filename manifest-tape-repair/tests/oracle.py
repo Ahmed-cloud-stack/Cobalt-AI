@@ -133,6 +133,10 @@ class Checker:
             or len(set(requires)) != len(requires)
         ):
             return "bad-requires"
+        if "indexGroup" in entry:
+            index_group = entry["indexGroup"]
+            if not _int(index_group) or not 0 <= index_group <= 7:
+                return "bad-indexGroup"
         marker = base + "/"
         if marker in segment_prefixes:
             return "segment-URI-prefix"
@@ -157,6 +161,7 @@ class Checker:
                         entry["indexBytes"],
                         len(entry["digests"]),
                         tuple(entry.get("requires", [])),
+                        entry.get("indexGroup"),
                     )
                 )
             else:
@@ -164,6 +169,7 @@ class Checker:
                 self.note(problem)
                 self.dropped[problem] = self.dropped.get(problem, 0) + 1
 
+        has_groups = any(candidate[6] is not None for candidate in candidates)
         if any(candidate[5] for candidate in candidates):
             candidate_count = len(candidates)
             best_indices = ()
@@ -191,7 +197,12 @@ class Checker:
                     continue
                 resources = (
                     sum(candidate[2] for candidate in chosen),
-                    sum(candidate[3] for candidate in chosen),
+                    sum(candidate[3] for candidate in chosen)
+                    + len({
+                        candidate[6]
+                        for candidate in chosen
+                        if candidate[6] is not None
+                    }),
                     sum(candidate[4] for candidate in chosen),
                 )
                 if (
@@ -218,46 +229,70 @@ class Checker:
             used = best_resources
         else:
             root = {}
-            for index, base, size, index_bytes, digest_slots, _ in candidates:
+            for index, base, size, index_bytes, digest_slots, _, group in candidates:
                 node = root
                 for component in base.split("/"):
                     node = node.setdefault(component, {})
                 choices = node.setdefault(None, {})
-                key = (size, index_bytes, digest_slots)
+                if has_groups:
+                    key = (
+                        size,
+                        index_bytes,
+                        digest_slots,
+                        1 << group if group is not None else 0,
+                    )
+                else:
+                    key = (size, index_bytes, digest_slots)
                 current = choices.get(key)
                 if current is None or index < current:
                     choices[key] = index
 
-            def choose(node):
-                table = {(0, 0, 0): (0, None)}
+            def choose(node, grouped=False):
+                empty_state = (0, 0, 0, 0) if grouped else (0, 0, 0)
+                table = {empty_state: (0, None)}
                 for component in sorted(key for key in node if key is not None):
-                    child_table = choose(node[component])
+                    child_table = choose(node[component], grouped)
                     combined = {}
                     table_states = sorted(table)
                     child_states = sorted(child_table)
-                    for used_size, used_index_bytes, used_digest_slots in table_states:
-                        count, plan = table[
-                            (used_size, used_index_bytes, used_digest_slots)
-                        ]
-                        for child_size, child_index_bytes, child_digest_slots in child_states:
+                    for state in table_states:
+                        if grouped:
+                            (
+                                used_size,
+                                used_index_bytes,
+                                used_digest_slots,
+                                used_groups,
+                            ) = state
+                        else:
+                            used_size, used_index_bytes, used_digest_slots = state
+                            used_groups = 0
+                        count, plan = table[state]
+                        for child_state in child_states:
+                            if grouped:
+                                (
+                                    child_size,
+                                    child_index_bytes,
+                                    child_digest_slots,
+                                    child_groups,
+                                ) = child_state
+                            else:
+                                child_size, child_index_bytes, child_digest_slots = child_state
+                                child_groups = 0
                             total_size = used_size + child_size
                             total_index_bytes = used_index_bytes + child_index_bytes
                             total_digest_slots = used_digest_slots + child_digest_slots
+                            groups = used_groups | child_groups
                             if (
                                 total_size > self.byte_limit
-                                or total_index_bytes > self.index_limit
+                                or total_index_bytes + groups.bit_count() > self.index_limit
                                 or total_digest_slots > self.digest_limit
                             ):
                                 continue
-                            child_count, child_plan = child_table[
-                                (child_size, child_index_bytes, child_digest_slots)
-                            ]
+                            child_count, child_plan = child_table[child_state]
                             combined_count = count + child_count
-                            resource = (
-                                total_size,
-                                total_index_bytes,
-                                total_digest_slots,
-                            )
+                            resource = (total_size, total_index_bytes, total_digest_slots)
+                            if grouped:
+                                resource += (groups,)
                             previous = combined.get(resource)
                             if previous is None or combined_count > previous[0]:
                                 combined[resource] = (
@@ -266,28 +301,35 @@ class Checker:
                                 )
                     table = combined
 
-                for (size, index_bytes, digest_slots), index in node.get(None, {}).items():
+                for resource, index in node.get(None, {}).items():
+                    if grouped:
+                        size, index_bytes, digest_slots, groups = resource
+                    else:
+                        size, index_bytes, digest_slots = resource
+                        groups = 0
                     if (
                         size <= self.byte_limit
-                        and index_bytes <= self.index_limit
+                        and index_bytes + groups.bit_count() <= self.index_limit
                         and digest_slots <= self.digest_limit
                     ):
-                        previous = table.get((size, index_bytes, digest_slots))
+                        previous = table.get(resource)
                         if previous is None or previous[0] <= 1:
-                            table[(size, index_bytes, digest_slots)] = (
+                            table[resource] = (
                                 1,
                                 ("entry", index),
                             )
                 return table
 
-            table = choose(root)
+            table = choose(root, has_groups)
             used = min(
                 table,
                 key=lambda resource: (
                     -table[resource][0],
                     resource[0],
-                    resource[1],
+                    resource[1] + (resource[3].bit_count() if has_groups else 0),
                     resource[2],
+                    resource[3] if has_groups else 0,
+                    resource[1],
                 ),
             )
             kept_indices = set()
@@ -300,7 +342,7 @@ class Checker:
                     kept_indices.add(plan[1])
                 else:
                     plans.extend(plan[1:])
-        for index, _, _, _, _, _ in candidates:
+        for index, _, _, _, _, _, _ in candidates:
             if index not in kept_indices:
                 dropped[index] = "entry-not-selected"
                 self.note("entry-not-selected")
@@ -311,7 +353,11 @@ class Checker:
             if index < 40000:
                 self.log.append(f"entry-{index}")
         self.selected_bytes = used[0]
-        self.selected_index_bytes = used[1]
+        self.selected_index_bytes = (
+            used[1] + (used[3].bit_count() if has_groups and not any(
+                candidate[5] for candidate in candidates
+            ) else 0)
+        )
         self.selected_digest_slots = used[2]
         return [entries[index] for index in sorted(kept_indices)]
 

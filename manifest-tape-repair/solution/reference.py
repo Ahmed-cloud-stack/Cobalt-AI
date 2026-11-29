@@ -69,6 +69,10 @@ def drop_reason(entry, segments, entry_count):
         for required in raw_requires
     ) or len(set(raw_requires)) != len(raw_requires):
         return "bad-requires"
+    if "indexGroup" in entry:
+        index_group = entry["indexGroup"]
+        if not is_json_integer(index_group) or not 0 <= index_group <= 7:
+            return "bad-indexGroup"
     prefix = base + "/"
     position = bisect.bisect_left(segments, prefix)
     if position < len(segments) and segments[position].startswith(prefix):
@@ -110,6 +114,7 @@ def select_with_dependencies(
     size_sums = array("I", [0]) * state_count
     index_sums = array("I", [0]) * state_count
     digest_sums = array("I", [0]) * state_count
+    group_masks = bytearray(state_count)
     missing = array("I", [0]) * state_count
     lexicographic_rank = array("I", [0]) * state_count
     prefix_free = bytearray(state_count)
@@ -123,6 +128,9 @@ def select_with_dependencies(
         size_sums[mask] = size_sums[previous] + candidate[2]
         index_sums[mask] = index_sums[previous] + candidate[3]
         digest_sums[mask] = digest_sums[previous] + candidate[4]
+        group_masks[mask] = group_masks[previous] | (
+            1 << candidate[6] if candidate[6] is not None else 0
+        )
         missing[mask] = (missing[previous] | requirements[position]) & ~mask
         lexicographic_rank[mask] = (
             lexicographic_rank[previous] | (1 << (count - position - 1))
@@ -136,7 +144,7 @@ def select_with_dependencies(
     best_score = (0, 0, 0, 0)
     for mask in range(1, state_count):
         size = size_sums[mask]
-        index_bytes = index_sums[mask]
+        index_bytes = index_sums[mask] + group_masks[mask].bit_count()
         digest_slots = digest_sums[mask]
         if (
             not prefix_free[mask]
@@ -166,9 +174,120 @@ def select_with_dependencies(
     return (
         selected,
         size_sums[best_mask],
-        index_sums[best_mask],
+        index_sums[best_mask] + group_masks[best_mask].bit_count(),
         digest_sums[best_mask],
     )
+
+
+def select_grouped_candidates(
+    candidates, byte_limit, index_limit, digest_limit
+):
+    children = [{}]
+    node_candidates = [[]]
+    for index, base, size, index_bytes, digest_slots, _, group in candidates:
+        node = 0
+        for component in base.split("/"):
+            child = children[node].get(component)
+            if child is None:
+                child = len(children)
+                children[node][component] = child
+                children.append({})
+                node_candidates.append([])
+            node = child
+        group_mask = 1 << group if group is not None else 0
+        node_candidates[node].append(
+            (size, index_bytes, digest_slots, index, group_mask)
+        )
+
+    plan_kind = bytearray([0])
+    plan_left = array("I", [0])
+    plan_right = array("I", [0])
+    tables = [None] * len(children)
+    stack = [(0, False)]
+    while stack:
+        node, visited = stack.pop()
+        if not visited:
+            stack.append((node, True))
+            stack.extend((child, False) for child in children[node].values())
+            continue
+
+        table = {(0, 0, 0, 0): (0, 0)}
+        for component in sorted(children[node]):
+            child_table = tables[children[node][component]]
+            combined = {}
+            for state in sorted(table):
+                used_size, used_index_bytes, used_digest_slots, used_groups = state
+                count, plan = table[state]
+                for child_state in sorted(child_table):
+                    child_size, child_index_bytes, child_digest_slots, child_groups = child_state
+                    total_size = used_size + child_size
+                    total_index_bytes = used_index_bytes + child_index_bytes
+                    total_digest_slots = used_digest_slots + child_digest_slots
+                    groups = used_groups | child_groups
+                    if (
+                        total_size > byte_limit
+                        or total_index_bytes + groups.bit_count() > index_limit
+                        or total_digest_slots > digest_limit
+                    ):
+                        continue
+                    child_count, child_plan = child_table[child_state]
+                    key = (
+                        total_size,
+                        total_index_bytes,
+                        total_digest_slots,
+                        groups,
+                    )
+                    previous = combined.get(key)
+                    combined_count = count + child_count
+                    if previous is None or combined_count > previous[0]:
+                        plan_kind.append(2)
+                        plan_left.append(plan)
+                        plan_right.append(child_plan)
+                        combined[key] = (combined_count, len(plan_kind) - 1)
+            table = combined
+
+        options = {}
+        for size, index_bytes, digest_slots, index, groups in node_candidates[node]:
+            key = (size, index_bytes, digest_slots, groups)
+            if (
+                size <= byte_limit
+                and index_bytes + groups.bit_count() <= index_limit
+                and digest_slots <= digest_limit
+            ):
+                previous = options.get(key)
+                if previous is None or index < previous:
+                    options[key] = index
+        for key, index in options.items():
+            previous = table.get(key)
+            if previous is None or previous[0] <= 1:
+                plan_kind.append(1)
+                plan_left.append(index)
+                plan_right.append(0)
+                table[key] = (1, len(plan_kind) - 1)
+        tables[node] = table
+
+    used = min(
+        tables[0],
+        key=lambda state: (
+            -tables[0][state][0],
+            state[0],
+            state[1] + state[3].bit_count(),
+            state[2],
+            state[3],
+            state[1],
+        ),
+    )
+    selected = set()
+    plan_stack = [tables[0][used][1]]
+    while plan_stack:
+        plan_id = plan_stack.pop()
+        if plan_id == 0:
+            continue
+        if plan_kind[plan_id] == 1:
+            selected.add(plan_left[plan_id])
+        else:
+            plan_stack.extend((plan_left[plan_id], plan_right[plan_id]))
+    return selected, used[0], used[1] + used[3].bit_count(), used[2]
 
 
 def select_candidates(
@@ -178,10 +297,14 @@ def select_candidates(
         return select_with_dependencies(
             candidates, byte_limit, index_limit, digest_limit
         )
+    if any(candidate[6] is not None for candidate in candidates):
+        return select_grouped_candidates(
+            candidates, byte_limit, index_limit, digest_limit
+        )
 
     children = [{}]
     node_candidates = [[]]
-    for index, base, size, index_bytes, digest_slots, _ in candidates:
+    for index, base, size, index_bytes, digest_slots, _, _ in candidates:
         node = 0
         for component in base.split("/"):
             child = children[node].get(component)
@@ -381,6 +504,7 @@ def build_report(document):
                 entry["indexBytes"],
                 len(entry["digests"]),
                 tuple(entry.get("requires", [])),
+                entry.get("indexGroup"),
             ))
         else:
             dropped[index] = reason
@@ -393,7 +517,7 @@ def build_report(document):
     ) = select_candidates(
         candidates, byte_limit, index_limit, digest_limit
     )
-    for index, _, _, _, _, _ in candidates:
+    for index, _, _, _, _, _, _ in candidates:
         if index not in selected:
             dropped[index] = "entry-not-selected"
 

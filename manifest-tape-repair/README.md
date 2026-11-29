@@ -8,8 +8,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 
 - `/app/tape_repair.py` - a starter that reads the input file and writes a placeholder to the output path
 - `/app/sample.json` - a valid example manifest with schema=5, two entries,
-  two segments, a byte limit of 3, an index limit of 3, and a digest limit of
-  3
+  two segments, a byte limit of 3, an index limit of 4, and a digest limit of
+  3. Both entries share index group 0, and the second requires the first.
 - Python 3.12 standard library, offline, 4096 MiB memory, 60-second per-input
   limit (the verifier has a 900-second overall timeout)
 - Held-out runs execute as unprivileged UID 65534; the program and its
@@ -30,6 +30,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - Drop invalid entries, logging original indices (up to 39999)
 - Choose the largest prefix-free set of valid entry URIs that fits all three
   resource limits and includes every required entry, with deterministic ties
+- Account for one shared index-page byte per selected `indexGroup`, including
+  when the group appears in separate URI subtrees
 - Compute final manifest errors, including `entry-not-selected` for candidates
   omitted by the maximum-cardinality selection
 - Produce report with status, log, errors, entries (total, byError), digests (total, byAlgorithm), checksum
@@ -44,8 +46,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - Error identifiers must be sorted and unique in the final `errors` array
 - The `byError` map counts errors per entry in the *repaired* manifest, not the original
 - Digest values are strings but must be summed as integers
-- Three coupled resource limits make selection a bounded knapsack over
-  URI-prefix subtrees
+- Three bounded resource limits, shared index-page costs, and URI-prefix
+  conflicts make selection a grouped knapsack over URI subtrees
 - Optional prerequisite links couple candidate validity to selection;
   dependency-bearing inputs use a separate exact index-list tie rule and are
   limited to 24 original entries
@@ -84,6 +86,8 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
      cross-budget tie-breaking
    - Dependency closure, invalid prerequisites, cycles, URI conflicts,
      requirement validation, the 24-entry boundary, and dependency tie-breaking
+   - Shared index-page costs, group-mask tie-breaking, dependency interactions,
+     and 50,000-entry grouped selection
    - Nested and duplicate URI bases, byte limits, and tie-breaking in the
      maximum-cardinality selection
    - A 5002-digit digest, beyond Python's default integer conversion limit
@@ -104,7 +108,17 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   passes: 102/102, 100/102, 100/102, 82/102, and 101/102. The four incomplete
   submissions failed on distinct selection, arbitrary-precision, and
   50,000-entry performance cases; only one complete solve met the local gate.
-  Portal calibration for v1.9.0 has not been run.
+  Portal calibration later reported GPT-6.1 solving 10/10 attempts on v1.9.0.
+- Version 2.0.0 adds a shared index-page cost: selected entries with the same
+  `indexGroup` share one byte of overhead, even across separate URI subtrees.
+  This makes selection depend on group membership as well as URI-prefix
+  conflicts and the three resource limits. Local Docker replay produced
+  Oracle 1 (111/111 checks) and NOP 0. Five fresh isolated Copilot CLI Auto
+  attempts resolved to MAI Code 2 Flash. They passed 103/111, 95/111, 95/111,
+  99/111, and 100/111 checks; none passed the full suite. Misses covered
+  shared-page selection, trie ties, dependency cases, large-input performance,
+  and arbitrary-precision digests. GPT-6.1 is not available in the local CLI, so
+  portal calibration for v2.0.0 has not been run.
 
 ## Running it
 

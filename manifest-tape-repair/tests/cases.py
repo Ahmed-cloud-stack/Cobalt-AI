@@ -7,7 +7,7 @@ expected_sha256.json and samples_expected.json, produced by generate.py.
 
 def entry(
     uri="https://a/b", media="x", digests=None, size=1, index_bytes=1,
-    requires=None,
+    requires=None, index_group=None,
 ):
     item = {
         "uri": uri,
@@ -18,6 +18,8 @@ def entry(
     }
     if requires is not None:
         item["requires"] = requires
+    if index_group is not None:
+        item["indexGroup"] = index_group
     return item
 
 
@@ -25,7 +27,7 @@ def public_sample():
     return {
         "schema": 5,
         "byteLimit": 3,
-        "indexLimit": 3,
+        "indexLimit": 4,
         "digestLimit": 3,
         "entries": [
             {
@@ -34,6 +36,7 @@ def public_sample():
                 "digests": {"sha256": "1234567890", "md5": "987654321"},
                 "size": 1,
                 "indexBytes": 1,
+                "indexGroup": 0,
             },
             {
                 "uri": "https://example.com/asset2",
@@ -41,6 +44,8 @@ def public_sample():
                 "digests": {"sha256": "5555555555"},
                 "size": 2,
                 "indexBytes": 2,
+                "indexGroup": 0,
+                "requires": [0],
             },
         ],
         "segments": [
@@ -317,6 +322,73 @@ def held_out():
                   size=2, index_bytes=1),
             entry("https://b/group///", digests={"sha256": "5"},
                   size=2, index_bytes=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("index-group-page-overhead", {
+        "schema": 4,
+        "byteLimit": 4,
+        "indexLimit": 4,
+        "digestLimit": 4,
+        "entries": [
+            entry("https://groups.example/a0", index_group=0),
+            entry("https://groups.example/a1", index_group=0),
+            entry("https://groups.example/a2", index_group=0),
+            entry("https://groups.example/b0", index_group=1),
+            entry("https://groups.example/b1", index_group=1),
+            entry("https://groups.example/b2", index_group=1),
+            entry("https://groups.example/plain0"),
+            entry("https://groups.example/plain1"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("index-group-mask-tie", {
+        "schema": 4,
+        "byteLimit": 4,
+        "indexLimit": 5,
+        "digestLimit": 4,
+        "entries": [
+            entry(
+                f"https://tie-group{group}.example/item{item}",
+                digests={"sha256": str(group * 4 + item + 1)},
+                index_group=group,
+            )
+            for group in (0, 7)
+            for item in range(4)
+        ],
+        "segments": [],
+    }))
+    cases.append(("index-group-invalid-bool", {
+        "schema": 4, "entries": [entry(index_group=True)], "segments": [],
+    }))
+    cases.append(("index-group-invalid-float", {
+        "schema": 4, "entries": [entry(index_group=1.0)], "segments": [],
+    }))
+    cases.append(("index-group-out-of-range", {
+        "schema": 4, "entries": [entry(index_group=8)], "segments": [],
+    }))
+    cases.append(("index-group-null", {
+        "schema": 4,
+        "entries": [{
+            "uri": "https://groups.example/null",
+            "mediaType": "x",
+            "digests": {"sha256": "1"},
+            "size": 1,
+            "indexBytes": 1,
+            "indexGroup": None,
+        }],
+        "segments": [],
+    }))
+    cases.append(("dependency-shared-index-group", {
+        "schema": 4,
+        "byteLimit": 2,
+        "indexLimit": 3,
+        "digestLimit": 2,
+        "entries": [
+            entry("https://deps.example/grouped-first", requires=[2],
+                  index_group=0),
+            entry("https://deps.example/other-group", index_group=1),
+            entry("https://deps.example/grouped-required", index_group=0),
         ],
         "segments": [],
     }))
@@ -640,6 +712,41 @@ def held_out():
         "indexLimit": 16,
         "digestLimit": 4,
         "entries": dense_entries,
+        "segments": [],
+    }))
+
+    grouped_entries = []
+    branch_groups = ({0, 1}, {1, 2}, {2, 3}, {3, 0})
+    for branch, groups in enumerate(branch_groups):
+        for group in sorted(groups):
+            for _ in range(64):
+                grouped_entries.append(entry(
+                    f"https://group-stress.example/branch{branch}/item",
+                    index_group=group,
+                ))
+    cases.append(("shared-index-group-cross-trie-stress", {
+        "schema": 7,
+        "byteLimit": 1024,
+        "indexLimit": 6,
+        "digestLimit": 4,
+        "entries": grouped_entries,
+        "segments": [],
+    }))
+
+    grouped_max_entries = []
+    for branch, groups in enumerate(branch_groups):
+        for group in sorted(groups):
+            for _ in range(6250):
+                grouped_max_entries.append(entry(
+                    f"https://group-max.example/branch{branch}/item",
+                    index_group=group,
+                ))
+    cases.append(("shared-index-group-max-entry-stress", {
+        "schema": 7,
+        "byteLimit": 1024,
+        "indexLimit": 6,
+        "digestLimit": 4,
+        "entries": grouped_max_entries,
         "segments": [],
     }))
 

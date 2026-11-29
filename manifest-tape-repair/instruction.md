@@ -51,6 +51,8 @@ are ignored.
   Every element must be a JSON integer in `[0, len(entries))`; booleans and
   floats are not integers. Non-empty `requires` arrays are permitted only
   when the input `entries` array has at most 24 elements.
+- An entry may have `indexGroup`, a JSON integer from 0 to 7. Booleans and
+  floats are not integers. Entries without this field belong to no group.
 
 ## Repair rules
 
@@ -84,39 +86,49 @@ are ignored.
      7. `bad-requires`: `requires` is present but is not a list of distinct,
         in-range JSON integer indices, or it is non-empty when the input has
         more than 24 entries. A missing `requires` field means an empty list.
-     8. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
+     8. `bad-indexGroup`: `indexGroup` is present but is not a JSON integer in
+        `[0, 7]`.
+     9. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
         least one retained string segment.
      Keep entries that pass these checks unchanged as candidates.
      - From the candidates, choose a maximum-size set whose total `size` does
-       not exceed `byteLimit`, whose total `indexBytes` does not exceed
+       not exceed `byteLimit`, whose effective index usage does not exceed
        `indexLimit`, whose total number of digest algorithms does not exceed
        `digestLimit`, and in which no two URI bases are equal or have one base
        followed by `/` as a prefix of the other. Each base may contribute at
        most one entry. An entry consumes `len(entry["digests"])` digest slots.
+       Effective index usage is the sum of selected entries' `indexBytes` plus
+       one page byte for each distinct `indexGroup` among selected entries.
        The selection must also be dependency-closed: if a selected entry
        requires an original index, that entry must also be selected. If the
        referenced entry did not survive validation, the requiring candidate
        cannot be selected. Cycles are allowed and can only be selected as a
        complete dependency closure.
      - Compare selections by entry count first, then by smaller total `size`,
-       then by smaller total `indexBytes`, then by fewer total digest slots.
+       then by smaller effective index usage, then by fewer total digest
+       slots.
        For remaining ties, split bases on `/` into trie components; empty
        components are significant. At each trie node, consider child
        subtrees in lexicographic component order. Build each exact-resource
        table by combining existing states in ascending
-       `(used-size, used-indexBytes, used-digestSlots)` order in the outer loop
-       and child states in ascending tuple order in the inner loop, retaining
-       the first state on an exact tie. Then compare selecting one candidate
-       at the current node with the child-subtree choices; if count and all
-       three resource totals are equal, prefer the current node. At an
-       exact-base duplicate, consider every candidate; an exact tie on all
-       three resource totals prefers the smallest original index. These rules
-       define the unique selection. Drop every other candidate with reason
-       `entry-not-selected`.
+       `(used-size, per-entry-indexBytes, used-digestSlots)` order in the
+       outer loop and child states in ascending tuple order in the inner loop,
+       retaining the first state on an exact tie. When a candidate has an
+       `indexGroup`, states also carry the group bitmask; union masks when
+       combining states, charge one page byte per set bit, and use the mask
+       as the final ascending key component. For an exact tie on the four
+       selection metrics, prefer the smaller group bitmask before applying
+       trie order. Then compare selecting one candidate at the current node
+       with the child-subtree choices; if count, all resource totals, and the
+       group mask are equal, prefer the current node. At an exact-base
+       duplicate, consider every candidate; an exact tie on all resource
+       totals and the group mask prefers the smallest original index. These
+       rules define the unique selection. Drop every other candidate with
+       reason `entry-not-selected`.
        If any candidate has a non-empty `requires` list, after the four
        selection metrics tie, prefer the selection whose sorted original
-       index list is lexicographically smallest. Otherwise use the trie tie
-       rules above.
+       index list is lexicographically smallest; group mask does not break
+       ties in this case. Otherwise use the trie tie rules above.
        The capacities are bounded at 1024, 16, and 4. Dependency-bearing
        inputs are capped at 24 entries; dependency-free inputs may have up to
        50,000 entries and require the bounded trie dynamic program.
@@ -146,8 +158,9 @@ Write one JSON object with exactly these keys:
     string.
   - `bytes`: the sum of `size` for kept entries, as a canonical unsigned
     decimal string.
-  - `indexBytes`: the sum of `indexBytes` for kept entries, as a canonical
-    unsigned decimal string.
+  - `indexBytes`: the sum of per-entry `indexBytes` plus one page byte for
+    each distinct selected `indexGroup`, as a canonical unsigned decimal
+    string.
   - `digestSlots`: the total number of digest algorithms across kept entries,
     as a canonical unsigned decimal string.
   - `byError`: an object mapping each drop reason that occurred to the number

@@ -1,7 +1,7 @@
 {
   "schema": 5,
   "byteLimit": 3,
-  "indexLimit": 3,
+  "indexLimit": 4,
   "digestLimit": 3,
   "entries": [
     {
@@ -9,6 +9,7 @@
       "mediaType": "application/json",
       "size": 1,
       "indexBytes": 1,
+      "indexGroup": 0,
       "digests": {
         "sha256": "1234567890",
         "md5": "987654321"
@@ -19,6 +20,7 @@
       "mediaType": "text/plain",
       "size": 2,
       "indexBytes": 2,
+      "indexGroup": 0,
       "digests": {
         "sha256": "5555555555"
       },

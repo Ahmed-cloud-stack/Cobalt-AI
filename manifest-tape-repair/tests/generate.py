@@ -246,6 +246,28 @@ def invariant_checks(reports):
     assert tie_digest["entries"]["digestSlots"] == "2"
     assert tie_digest["digests"]["total"] == "7"
 
+    group_overhead = reports["index-group-page-overhead"]
+    assert group_overhead["entries"]["total"] == "3"
+    assert group_overhead["entries"]["indexBytes"] == "4"
+    assert group_overhead["entries"]["digestSlots"] == "3"
+
+    group_tie = reports["index-group-mask-tie"]
+    assert group_tie["entries"]["total"] == "4"
+    assert group_tie["entries"]["indexBytes"] == "5"
+    assert group_tie["digests"]["total"] == "10"
+
+    for label in (
+        "index-group-invalid-bool",
+        "index-group-invalid-float",
+        "index-group-out-of-range",
+        "index-group-null",
+    ):
+        assert reports[label]["entries"]["byError"] == {"bad-indexGroup": "1"}
+
+    grouped_dependency = reports["dependency-shared-index-group"]
+    assert grouped_dependency["entries"]["total"] == "2"
+    assert grouped_dependency["entries"]["indexBytes"] == "3"
+
     dependency_choice = reports["dependency-closure-resource-choice"]
     assert dependency_choice["entries"]["total"] == "2"
     assert dependency_choice["entries"]["bytes"] == "2"
@@ -287,6 +309,24 @@ def invariant_checks(reports):
         "entry-not-selected": "20",
     }
 
+    grouped_stress = reports["shared-index-group-cross-trie-stress"]
+    assert grouped_stress["entries"]["total"] == "4"
+    assert grouped_stress["entries"]["bytes"] == "4"
+    assert grouped_stress["entries"]["indexBytes"] == "6"
+    assert grouped_stress["entries"]["digestSlots"] == "4"
+    assert grouped_stress["entries"]["byError"] == {
+        "entry-not-selected": "508",
+    }
+
+    grouped_max = reports["shared-index-group-max-entry-stress"]
+    assert grouped_max["entries"]["total"] == "4"
+    assert grouped_max["entries"]["bytes"] == "4"
+    assert grouped_max["entries"]["indexBytes"] == "6"
+    assert grouped_max["entries"]["digestSlots"] == "4"
+    assert grouped_max["entries"]["byError"] == {
+        "entry-not-selected": "49996",
+    }
+
     schema = reports["invalid-schema-keeps-entries"]
     assert schema["status"] == 3
     assert schema["errors"] == ["bad-schema"]
@@ -322,6 +362,7 @@ def randomized_dependency_checks(reference):
                 size=generator.randint(1, 7),
                 index_bytes=generator.randint(1, 4),
                 requires=entry_requires,
+                index_group=generator.choice([None, 0, 1, 2]),
             )
             if generator.random() < 0.08:
                 item["size"] = 1025
@@ -339,6 +380,104 @@ def randomized_dependency_checks(reference):
         assert expected == shipped, f"dependency selector mismatch on trial {trial}"
 
 
+def randomized_group_checks(reference):
+    """Check grouped trie selection against exhaustive small-instance search."""
+    generator = random.Random(48017)
+    bases = (
+        "https://random.example/a",
+        "https://random.example/a/child",
+        "https://random.example/a/sibling",
+        "https://random.example/b",
+        "https://random.example/b/child",
+        "https://random.example/c",
+    )
+    for trial in range(120):
+        count = generator.randint(4, 10)
+        document_entries = []
+        for index in range(count):
+            group = 0 if index == 0 else generator.choice([None, 0, 1, 2, 3])
+            document_entries.append(entry(
+                uri=generator.choice(bases),
+                digests={f"alg{index:02d}": str(1 << index)},
+                size=generator.randint(1, 8),
+                index_bytes=generator.randint(1, 4),
+                index_group=group,
+            ))
+        document = {
+            "schema": 5,
+            "byteLimit": generator.randint(1, 20),
+            "indexLimit": generator.randint(1, 16),
+            "digestLimit": generator.randint(1, 4),
+            "entries": document_entries,
+            "segments": [],
+        }
+        expected = oracle.report(copy.deepcopy(document))
+        shipped = reference.build_report(copy.deepcopy(document))
+        assert expected == shipped, f"grouped implementations disagree on trial {trial}"
+
+        best_score = None
+        for mask in range(1 << count):
+            indices = [index for index in range(count) if mask & (1 << index)]
+            chosen = [document_entries[index] for index in indices]
+            bases_used = [item["uri"].rstrip("/") for item in chosen]
+            if any(
+                left == right
+                or left.startswith(right + "/")
+                or right.startswith(left + "/")
+                for position, left in enumerate(bases_used)
+                for right in bases_used[position + 1:]
+            ):
+                continue
+            size = sum(item["size"] for item in chosen)
+            groups = {
+                item["indexGroup"]
+                for item in chosen
+                if "indexGroup" in item
+            }
+            index_bytes = (
+                sum(item["indexBytes"] for item in chosen) + len(groups)
+            )
+            digest_slots = sum(len(item["digests"]) for item in chosen)
+            if (
+                size > document["byteLimit"]
+                or index_bytes > document["indexLimit"]
+                or digest_slots > document["digestLimit"]
+            ):
+                continue
+            score = (
+                len(chosen),
+                -size,
+                -index_bytes,
+                -digest_slots,
+                -sum(1 << group for group in groups),
+            )
+            if best_score is None or score > best_score:
+                best_score = score
+
+        report = shipped
+        chosen_indices = [
+            index for index in range(count)
+            if f"alg{index:02d}" in report["digests"]["byAlgorithm"]
+        ]
+        chosen = [document_entries[index] for index in chosen_indices]
+        selected_groups = {
+            item["indexGroup"]
+            for item in chosen
+            if "indexGroup" in item
+        }
+        actual_score = (
+            len(chosen),
+            -sum(item["size"] for item in chosen),
+            -(
+                sum(item["indexBytes"] for item in chosen)
+                + len(selected_groups)
+            ),
+            -sum(len(item["digests"]) for item in chosen),
+            -sum(1 << group for group in selected_groups),
+        )
+        assert actual_score == best_score, f"grouped optimum mismatch on trial {trial}"
+
+
 def run():
     cases = dict(held_out())
     reference = load_reference()
@@ -353,13 +492,14 @@ def run():
         assert reports[label] == wanted, (label, reports[label], wanted)
     invariant_checks(reports)
     randomized_dependency_checks(reference)
+    randomized_group_checks(reference)
 
     sample = oracle.report(copy.deepcopy(public_sample()))
     assert sample == reference.build_report(copy.deepcopy(public_sample()))
     assert sample["status"] == 0
     assert sample["entries"]["total"] == "2"
     assert sample["entries"]["bytes"] == "3"
-    assert sample["entries"]["indexBytes"] == "3"
+    assert sample["entries"]["indexBytes"] == "4"
     assert sample["entries"]["digestSlots"] == "3"
     assert sample["digests"]["total"] == "7777777766"
 
