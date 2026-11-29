@@ -46,6 +46,19 @@ are ignored.
   integers.
 - `digestLimit`: a JSON integer from 0 to 4. Booleans and floats are not
   integers.
+- `digestResidue`: optional JSON integer from 0 to 30. Booleans and floats
+  are not integers.
+- `sizeResidue`: optional JSON integer from 0 to 12. Booleans and floats are
+  not integers.
+- `rankLimit`: optional JSON integer from 0 to 32. Booleans and floats are not
+  integers.
+- `selectLimit`: optional JSON integer from 0 to 12. Booleans and floats are
+  not integers.
+- `allowedTags`: optional JSON array of distinct tag strings. Each element must
+  be a string of 1 to 16 characters drawn from `[a-z0-9-]`, and the elements
+  must be unique. A non-array value, a non-string element, an element outside
+  `[1, 16]` characters or containing a character outside `[a-z0-9-]`, or a
+  duplicate element makes the field invalid.
 - Each entry also has `size`, a JSON integer from 1 to 1024, and `indexBytes`,
   a JSON integer from 1 to 16. Booleans and floats are not integers.
 - An entry may have `requires`, an array of distinct original entry indices.
@@ -54,6 +67,10 @@ are ignored.
   when the input `entries` array has at most 24 elements.
 - An entry may have `indexGroup`, a JSON integer from 0 to 7. Booleans and
   floats are not integers. Entries without this field belong to no group.
+- An entry may have `rank`, a JSON integer in `[1, 8]`. Booleans and floats are
+  not integers. An entry without `rank` has rank 0.
+- An entry may have `tag`, a string of 1 to 16 characters drawn from
+  `[a-z0-9-]`. An entry without `tag` has no tag.
 
 ## Repair rules
 
@@ -79,27 +96,47 @@ are ignored.
         outside `[2, 2048]`, or has an empty base after removing trailing `/`.
      3. `bad-mediaType`: `mediaType` is missing, is not a string, or has a
         length outside `[1, 256]`.
-     4. `bad-digests`: `digests` is missing, is not an object, is empty, or
+     4. `bad-tag`: `tag` is present but is not a string of 1 to 16 characters
+        drawn from `[a-z0-9-]`, or `allowedTags` is present and valid and the
+        tag is not one of its elements. When `allowedTags` is present but
+        invalid, every entry that has a `tag` is dropped with this reason.
+     5. `bad-digests`: `digests` is missing, is not an object, is empty, or
         contains a key or value that is not valid as defined above.
-     5. `bad-size`: `size` is missing or is not an integer in `[1, 1024]`.
-     6. `bad-indexBytes`: `indexBytes` is missing or is not an integer in
+     6. `bad-size`: `size` is missing or is not an integer in `[1, 1024]`.
+     7. `bad-indexBytes`: `indexBytes` is missing or is not an integer in
         `[1, 16]`.
-     7. `bad-requires`: `requires` is present but is not a list of distinct,
+     8. `bad-rank`: `rank` is present but is not a JSON integer in `[1, 8]`.
+     9. `bad-requires`: `requires` is present but is not a list of distinct,
         in-range JSON integer indices, or it is non-empty when the input has
         more than 24 entries. A missing `requires` field means an empty list.
-     8. `bad-indexGroup`: `indexGroup` is present but is not a JSON integer in
+     10. `bad-indexGroup`: `indexGroup` is present but is not a JSON integer in
         `[0, 7]`.
-     9. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
+     11. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
         least one retained string segment.
      Keep entries that pass these checks unchanged as candidates.
      - From the candidates, choose a maximum-size set whose total `size` does
        not exceed `byteLimit`, whose effective index usage does not exceed
        `indexLimit`, whose total number of digest algorithms does not exceed
-       `digestLimit`, and in which no two URI bases are equal or have one base
-       followed by `/` as a prefix of the other. Each base may contribute at
-       most one entry. An entry consumes `len(entry["digests"])` digest slots.
+       `digestLimit`, whose count does not exceed `selectLimit` when
+       `selectLimit` is present and valid, whose total `rank` does not exceed
+       `rankLimit` when `rankLimit` is present and valid, and in which no two
+       URI bases are equal or have one base followed by `/` as a prefix of the
+       other. Each base may contribute at most one entry. An entry consumes
+       `len(entry["digests"])` digest slots. The rank of an entry without
+       `rank` is 0.
        Effective index usage is the sum of selected entries' `indexBytes` plus
        one page byte for each distinct `indexGroup` among selected entries.
+       If `digestResidue` is present and valid, the sum of all digest values
+       in the selected entries, modulo 31, must equal `digestResidue`. If the
+       field is present but invalid, no candidates may be selected.
+       If `sizeResidue` is present and valid, the sum of the selected entries'
+       `size`, modulo 13, must equal `sizeResidue`. If `sizeResidue` is present
+       but invalid, no candidates may be selected.
+       If `byteLimit`, `indexLimit`, `digestLimit`, `rankLimit`, or
+       `selectLimit` is present but invalid, the effective value used for
+       selection is zero (and the corresponding `invalid-` error is added).
+       If `allowedTags` is present but invalid, no candidate that has a `tag`
+       survives validation, as described by `bad-tag` above.
        The selection must also be dependency-closed: if a selected entry
        requires an original index, that entry must also be selected. If the
        referenced entry did not survive validation, the requiring candidate
@@ -112,22 +149,31 @@ are ignored.
        components are significant. At each trie node, consider child
        subtrees in lexicographic component order. Build each exact-resource
        table by combining existing states in ascending
-       `(used-size, per-entry-indexBytes, used-digestSlots)` order in the
-       outer loop and child states in ascending tuple order in the inner loop,
-       retaining the first state on an exact tie. When a candidate has an
-       `indexGroup`, states also carry the group bitmask; union masks when
-       combining states, charge one page byte per set bit, and use the mask
-       as the final ascending key component. For an exact tie on the four
-       selection metrics, prefer the smaller group bitmask before applying
+       `(used-size, per-entry-indexBytes, used-digestSlots, group-mask,
+       digest-residue)` order in the outer loop and child states in ascending
+       tuple order in the inner loop, retaining the first state on an exact
+       tie. When `digestResidue` is present, states carry the sum of selected
+       digest values modulo 31. When `sizeResidue` is present, states also
+       carry the sum of selected `size` modulo 13. When `rankLimit` is present,
+       states carry the sum of selected `rank`. When a candidate has an
+       `indexGroup`, states
+       also carry the group bitmask; union masks when combining states and
+       charge one page byte per set bit.
+       Selection metrics are compared in this order: entry count (larger is
+       better), then smaller total `size`, then smaller effective index usage,
+       then fewer total digest slots, then smaller total `rank` (only when
+       `rankLimit` is present).
+       For an exact tie on the selection metrics, prefer the smaller group
+       bitmask before applying
        trie order. Then compare selecting one candidate at the current node
-       with the child-subtree choices; if count, all resource totals, and the
-       group mask are equal, prefer the current node. At an exact-base
+       with the child-subtree choices; if count, all resource totals, group
+       mask, and residue are equal, prefer the current node. At an exact-base
        duplicate, consider every candidate; an exact tie on all resource
-       totals and the group mask prefers the smallest original index. These
-       rules define the unique selection. Drop every other candidate with
+       totals, group mask, and residue prefers the smallest original index.
+       These rules define the unique selection. Drop every other candidate with
        reason `entry-not-selected`.
-       If any candidate has a non-empty `requires` list, after the four
-       selection metrics tie, prefer the selection whose sorted original
+       If any candidate has a non-empty `requires` list, after the selection
+       metrics tie, prefer the selection whose sorted original
        index list is lexicographically smallest; group mask does not break
        ties in this case. Otherwise use the trie tie rules above.
        The capacities are bounded at 1024, 16, and 4. Dependency-bearing
@@ -139,6 +185,13 @@ are ignored.
        zero for selection.
      - If `digestLimit` is missing or invalid, add `invalid-digestLimit` and
        use zero for selection.
+     - If `digestResidue` is present but invalid, add `invalid-digestResidue`.
+     - If `sizeResidue` is present but invalid, add `invalid-sizeResidue`.
+     - If `rankLimit` is present but invalid, add `invalid-rankLimit` and use
+       zero for selection.
+     - If `selectLimit` is present but invalid, add `invalid-selectLimit` and
+       use zero for selection.
+     - If `allowedTags` is present but invalid, add `invalid-allowedTags`.
      Add `no-entries` whenever the repaired entry array is empty.
 3. `errors` is the sorted, duplicate-free array of every error identifier
    collected above, including the per-entry drop reasons.

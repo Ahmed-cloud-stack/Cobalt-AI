@@ -9,6 +9,7 @@ import sys
 
 MASK = (1 << 64) - 1
 DECIMAL = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
+TAG = re.compile(r"\A[a-z0-9-]{1,16}\Z")
 
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -55,6 +56,50 @@ class Checker:
         else:
             self.digest_limit = 0
             self.note("invalid-digestLimit")
+        self.digest_residue = None
+        if "digestResidue" in self.document:
+            residue = self.document["digestResidue"]
+            if _int(residue) and 0 <= residue <= 30:
+                self.digest_residue = residue
+            else:
+                self.digest_residue = -1
+                self.note("invalid-digestResidue")
+        self.size_residue = None
+        if "sizeResidue" in self.document:
+            size_residue = self.document["sizeResidue"]
+            if _int(size_residue) and 0 <= size_residue <= 12:
+                self.size_residue = size_residue
+            else:
+                self.size_residue = -1
+                self.note("invalid-sizeResidue")
+        self.rank_limit = None
+        if "rankLimit" in self.document:
+            rank_limit = self.document["rankLimit"]
+            if _int(rank_limit) and 0 <= rank_limit <= 32:
+                self.rank_limit = rank_limit
+            else:
+                self.rank_limit = 0
+                self.note("invalid-rankLimit")
+        self.select_limit = None
+        if "selectLimit" in self.document:
+            select_limit = self.document["selectLimit"]
+            if _int(select_limit) and 0 <= select_limit <= 12:
+                self.select_limit = select_limit
+            else:
+                self.select_limit = 0
+                self.note("invalid-selectLimit")
+        self.allowed_tags = None
+        if "allowedTags" in self.document:
+            allowed = self.document["allowedTags"]
+            if (
+                type(allowed) is list
+                and all(type(item) is str and TAG.match(item) for item in allowed)
+                and len(set(allowed)) == len(allowed)
+            ):
+                self.allowed_tags = set(allowed)
+            else:
+                self.allowed_tags = set()
+                self.note("invalid-allowedTags")
         entries = self.check_entries_container()
         segments = self.check_segments_container()
         kept = self.filter_entries(entries, segments)
@@ -96,7 +141,7 @@ class Checker:
         return clean
 
     @staticmethod
-    def entry_problem(entry, segment_prefixes, entry_count):
+    def entry_problem(entry, segment_prefixes, entry_count, allowed_tags):
         if type(entry) is not dict:
             return "bad-entry"
         uri = entry.get("uri")
@@ -108,6 +153,12 @@ class Checker:
         media = entry.get("mediaType")
         if type(media) is not str or not 1 <= len(media) <= 256:
             return "bad-mediaType"
+        if "tag" in entry:
+            tag = entry["tag"]
+            if type(tag) is not str or not TAG.match(tag):
+                return "bad-tag"
+            if allowed_tags is not None and tag not in allowed_tags:
+                return "bad-tag"
         digests = entry.get("digests")
         if type(digests) is not dict or not digests:
             return "bad-digests"
@@ -122,6 +173,10 @@ class Checker:
         index_bytes = entry.get("indexBytes")
         if not _int(index_bytes) or not 1 <= index_bytes <= 16:
             return "bad-indexBytes"
+        if "rank" in entry:
+            rank = entry["rank"]
+            if not _int(rank) or not 1 <= rank <= 8:
+                return "bad-rank"
         requires = entry.get("requires", [])
         if (
             type(requires) is not list
@@ -151,7 +206,9 @@ class Checker:
         candidates = []
         dropped = {}
         for index, entry in enumerate(entries):
-            problem = self.entry_problem(entry, segment_prefixes, len(entries))
+            problem = self.entry_problem(
+                entry, segment_prefixes, len(entries), self.allowed_tags
+            )
             if problem is None:
                 candidates.append(
                     (
@@ -162,6 +219,11 @@ class Checker:
                         len(entry["digests"]),
                         tuple(entry.get("requires", [])),
                         entry.get("indexGroup"),
+                        sum(int(value) for value in entry["digests"].values()) % 31
+                        if self.digest_residue is not None
+                        and self.digest_residue >= 0
+                        else 0,
+                        entry.get("rank", 0),
                     )
                 )
             else:
@@ -174,8 +236,13 @@ class Checker:
             candidate_count = len(candidates)
             best_indices = ()
             best_resources = (0, 0, 0)
-            best_score = (0, 0, 0, 0)
-            for mask in range(1, 1 << candidate_count):
+            best_score = (0, 0, 0, 0, 0)
+            for mask in range(
+                1,
+                1 << candidate_count
+                if self.digest_residue != -1 and self.size_residue != -1
+                else 1,
+            ):
                 chosen = [
                     candidate
                     for position, candidate in enumerate(candidates)
@@ -206,9 +273,32 @@ class Checker:
                     sum(candidate[4] for candidate in chosen),
                 )
                 if (
+                    self.digest_residue is not None
+                    and sum(candidate[7] for candidate in chosen) % 31
+                    != self.digest_residue
+                ):
+                    continue
+                if (
                     resources[0] > self.byte_limit
                     or resources[1] > self.index_limit
                     or resources[2] > self.digest_limit
+                ):
+                    continue
+                rank_total = sum(candidate[8] for candidate in chosen)
+                if self.rank_limit is not None and rank_total > self.rank_limit:
+                    continue
+                if self.select_limit is not None and len(chosen) > self.select_limit:
+                    continue
+                if (
+                    self.size_residue is not None
+                    and sum(candidate[2] for candidate in chosen) % 13
+                    != self.size_residue
+                ):
+                    continue
+                if (
+                    self.digest_residue is not None
+                    and sum(candidate[7] for candidate in chosen) % 31
+                    != self.digest_residue
                 ):
                     continue
                 score = (
@@ -216,6 +306,7 @@ class Checker:
                     -resources[0],
                     -resources[1],
                     -resources[2],
+                    -rank_total,
                 )
                 indices = tuple(sorted(chosen_indices))
                 if score > best_score or (
@@ -228,18 +319,40 @@ class Checker:
             kept_indices = set(best_indices)
             used = best_resources
         else:
+            track_rank = self.rank_limit is not None
+            track_size_residue = self.size_residue is not None
+            extended = (
+                has_groups
+                or self.digest_residue is not None
+                or track_rank
+                or track_size_residue
+                or self.select_limit is not None
+            )
             root = {}
-            for index, base, size, index_bytes, digest_slots, _, group in candidates:
+            for (
+                index,
+                base,
+                size,
+                index_bytes,
+                digest_slots,
+                _,
+                group,
+                residue,
+                rank,
+            ) in candidates:
                 node = root
                 for component in base.split("/"):
                     node = node.setdefault(component, {})
                 choices = node.setdefault(None, {})
-                if has_groups:
+                if extended:
                     key = (
                         size,
                         index_bytes,
                         digest_slots,
                         1 << group if group is not None else 0,
+                        residue,
+                        rank if track_rank else 0,
+                        size % 13 if track_size_residue else 0,
                     )
                 else:
                     key = (size, index_bytes, digest_slots)
@@ -248,7 +361,9 @@ class Checker:
                     choices[key] = index
 
             def choose(node, grouped=False):
-                empty_state = (0, 0, 0, 0) if grouped else (0, 0, 0)
+                empty_state = (
+                    (0, 0, 0, 0, 0, 0, 0) if grouped else (0, 0, 0)
+                )
                 table = {empty_state: (0, None)}
                 for component in sorted(key for key in node if key is not None):
                     child_table = choose(node[component], grouped)
@@ -262,10 +377,16 @@ class Checker:
                                 used_index_bytes,
                                 used_digest_slots,
                                 used_groups,
+                                used_residue,
+                                used_rank,
+                                used_size_residue,
                             ) = state
                         else:
                             used_size, used_index_bytes, used_digest_slots = state
                             used_groups = 0
+                            used_residue = 0
+                            used_rank = 0
+                            used_size_residue = 0
                         count, plan = table[state]
                         for child_state in child_states:
                             if grouped:
@@ -274,25 +395,50 @@ class Checker:
                                     child_index_bytes,
                                     child_digest_slots,
                                     child_groups,
+                                    child_residue,
+                                    child_rank,
+                                    child_size_residue,
                                 ) = child_state
                             else:
                                 child_size, child_index_bytes, child_digest_slots = child_state
                                 child_groups = 0
+                                child_residue = 0
+                                child_rank = 0
+                                child_size_residue = 0
                             total_size = used_size + child_size
                             total_index_bytes = used_index_bytes + child_index_bytes
                             total_digest_slots = used_digest_slots + child_digest_slots
                             groups = used_groups | child_groups
+                            residue = (used_residue + child_residue) % 31
+                            total_rank = used_rank + child_rank
+                            total_size_residue = (
+                                used_size_residue + child_size_residue
+                            ) % 13
                             if (
                                 total_size > self.byte_limit
                                 or total_index_bytes + groups.bit_count() > self.index_limit
                                 or total_digest_slots > self.digest_limit
+                                or (
+                                    self.rank_limit is not None
+                                    and total_rank > self.rank_limit
+                                )
                             ):
                                 continue
                             child_count, child_plan = child_table[child_state]
                             combined_count = count + child_count
+                            if (
+                                self.select_limit is not None
+                                and combined_count > self.select_limit
+                            ):
+                                continue
                             resource = (total_size, total_index_bytes, total_digest_slots)
                             if grouped:
-                                resource += (groups,)
+                                resource += (
+                                    groups,
+                                    residue,
+                                    total_rank,
+                                    total_size_residue,
+                                )
                             previous = combined.get(resource)
                             if previous is None or combined_count > previous[0]:
                                 combined[resource] = (
@@ -303,7 +449,7 @@ class Checker:
 
                 for resource, index in node.get(None, {}).items():
                     if grouped:
-                        size, index_bytes, digest_slots, groups = resource
+                        size, index_bytes, digest_slots, groups, _, rank, _ = resource
                     else:
                         size, index_bytes, digest_slots = resource
                         groups = 0
@@ -311,6 +457,14 @@ class Checker:
                         size <= self.byte_limit
                         and index_bytes + groups.bit_count() <= self.index_limit
                         and digest_slots <= self.digest_limit
+                        and (
+                            self.rank_limit is None
+                            or rank <= self.rank_limit
+                        )
+                        and (
+                            self.select_limit is None
+                            or self.select_limit >= 1
+                        )
                     ):
                         previous = table.get(resource)
                         if previous is None or previous[0] <= 1:
@@ -320,20 +474,45 @@ class Checker:
                             )
                 return table
 
-            table = choose(root, has_groups)
-            used = min(
-                table,
-                key=lambda resource: (
-                    -table[resource][0],
-                    resource[0],
-                    resource[1] + (resource[3].bit_count() if has_groups else 0),
-                    resource[2],
-                    resource[3] if has_groups else 0,
-                    resource[1],
-                ),
-            )
+            table = choose(root, extended)
+            if extended:
+                feasible = [
+                    resource
+                    for resource in table
+                    if (
+                        self.digest_residue is None
+                        or resource[4] == self.digest_residue
+                    )
+                    and (
+                        self.size_residue is None
+                        or resource[6] == self.size_residue
+                    )
+                ]
+                used = min(
+                    feasible or [(0, 0, 0, 0, 0, 0, 0)],
+                    key=lambda resource: (
+                        -table[resource][0] if resource in table else 0,
+                        resource[0],
+                        resource[1] + resource[3].bit_count(),
+                        resource[2],
+                        resource[5],
+                        resource[3],
+                        resource[1],
+                    ),
+                )
+            else:
+                feasible = list(table)
+                used = min(
+                    feasible or [(0, 0, 0)],
+                    key=lambda resource: (
+                        -table[resource][0] if resource in table else 0,
+                        resource[0],
+                        resource[1],
+                        resource[2],
+                    ),
+                )
             kept_indices = set()
-            plans = [table[used][1]]
+            plans = [table[used][1]] if used in table else []
             while plans:
                 plan = plans.pop()
                 if plan is None:
@@ -342,7 +521,8 @@ class Checker:
                     kept_indices.add(plan[1])
                 else:
                     plans.extend(plan[1:])
-        for index, _, _, _, _, _, _ in candidates:
+        for candidate in candidates:
+            index = candidate[0]
             if index not in kept_indices:
                 dropped[index] = "entry-not-selected"
                 self.note("entry-not-selected")

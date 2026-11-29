@@ -34,6 +34,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
   resource limits and includes every required entry, with deterministic ties
 - Account for one shared index-page byte per selected `indexGroup`, including
   when the group appears in separate URI subtrees
+- When requested, select only entries whose aggregate digest sum matches a
+  specified residue modulo 31
 - Compute final manifest errors, including `entry-not-selected` for candidates
   omitted by the maximum-cardinality selection
 - Produce report with status, log, errors, entries (total, byError), digests (total, byAlgorithm), checksum
@@ -50,6 +52,13 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - Digest values are strings but must be summed as integers
 - Three bounded resource limits, shared index-page costs, and URI-prefix
   conflicts make selection a grouped knapsack over URI subtrees
+- A per-entry `rank` with a `rankLimit` budget adds a fourth bounded resource
+  and a fifth selection tie-break; a `selectLimit` caps how many entries may
+  be selected at all
+- An optional modulo-13 `sizeResidue` condition on the selected total `size`
+  composes with the modulo-31 `digestResidue` condition
+- A per-entry `tag` validated against an `allowedTags` allow-list adds two
+  more validation drop reasons that interact with selection validity
 - Optional prerequisite links couple candidate validity to selection;
   dependency-bearing inputs use a separate exact index-list tie rule and are
   limited to 24 original entries
@@ -90,6 +99,8 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
      requirement validation, the 24-entry boundary, and dependency tie-breaking
    - Shared index-page costs, group-mask tie-breaking, dependency interactions,
      and 50,000-entry grouped selection
+   - Digest-residue constraints combined with group costs, URI conflicts, and
+     dependency closure
    - Nested and duplicate URI bases, byte limits, and tie-breaking in the
      maximum-cardinality selection
    - A 5002-digit digest, beyond Python's default integer conversion limit
@@ -129,6 +140,42 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   main script and sample report. This keeps the separate verifier compatible
   with solutions that use readable supporting files under `/app`. Re-run
   Harbor controls passed: Oracle 1, NOP 0.
+- Version 2.1.0 adds an optional modulo-31 digest-residue condition to
+  selection. It applies across URI subtrees and combines with the shared
+  index-page costs and prerequisite links.
+- Version 3.0.0 hardens selection with four additional interacting
+  dimensions: a per-entry `rank` with a `rankLimit` budget (and `rank` as a
+  fifth tie-break), a `selectLimit` cardinality cap, an optional modulo-13
+  `sizeResidue` condition, and a per-entry `tag` validated against an
+  `allowedTags` allow-list. Each dimension adds new drop reasons
+  (`bad-rank`, `bad-tag`) and structural errors (`invalid-sizeResidue`,
+  `invalid-rankLimit`, `invalid-selectLimit`, `invalid-allowedTags`). The
+  dimensions compose with the existing byte/index/digest budgets, URI
+  prefix-free trie, shared index pages, prerequisite links, and the
+  modulo-31 digest residue, so a solution that mishandles any one of them
+  fails many held-out inputs.
+
+## Calibration
+
+Portal calibration for v2.0.0 showed GPT-6.1 solving 6/6 (100%), far above
+the at-most-3-of-10 (30%) target, so the task was hardened in v3.0.0. Local
+controls on the hardened contract: Oracle (reference solution) 173/173,
+NOP (do-nothing starter) 0/173.
+
+Blind calibration (five isolated agents given only `instruction.md` and the
+starter placeholder, graded by a verifier that excludes all answer logic):
+
+| Agent | Checks passed |
+| --- | --- |
+| 1 | 74 / 173 |
+| 2 | 0 / 173 |
+| 3 | 153 / 173 |
+| 4 | 33 / 173 |
+| 5 | 66 / 173 |
+
+Zero of the five blind agents passed every check, and each failed across many
+distinct inputs (validation priority, tie-breaks, dependency closure, shared
+index pages, arbitrary-precision digests), meeting the target difficulty.
 
 ## Running it
 

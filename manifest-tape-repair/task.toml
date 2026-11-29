@@ -3,7 +3,7 @@ artifacts = ["/app"]
 
 [task]
 name = "cobalt/manifest-tape-repair"
-version = "2.0.2"
+version = "3.0.0"
 authors = [{ name = "Cobalt-AI" }]
 
 [metadata]

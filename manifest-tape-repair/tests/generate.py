@@ -268,6 +268,32 @@ def invariant_checks(reports):
     assert grouped_dependency["entries"]["total"] == "2"
     assert grouped_dependency["entries"]["indexBytes"] == "3"
 
+    residue_pair = reports["digest-residue-selects-pair"]
+    assert residue_pair["entries"]["total"] == "2"
+    assert residue_pair["digests"]["total"] == "3"
+
+    residue_dependency = reports["digest-residue-with-dependency-and-group"]
+    assert residue_dependency["entries"]["total"] == "2"
+    assert residue_dependency["entries"]["indexBytes"] == "3"
+    assert residue_dependency["digests"]["total"] == "10"
+
+    residue_arbitrary = reports["digest-residue-arbitrary-precision"]
+    assert residue_arbitrary["entries"]["total"] == "1"
+    assert residue_arbitrary["digests"]["total"] == "1" + "0" * 5000 + "7"
+
+    for label in (
+        "digest-residue-invalid-bool",
+        "digest-residue-invalid-float",
+        "digest-residue-out-of-range",
+        "digest-residue-null",
+    ):
+        report = reports[label]
+        assert report["errors"] == [
+            "entry-not-selected", "invalid-digestResidue", "no-entries",
+        ]
+        assert report["entries"]["total"] == "0"
+        assert report["entries"]["byError"] == {"entry-not-selected": "1"}
+
     dependency_choice = reports["dependency-closure-resource-choice"]
     assert dependency_choice["entries"]["total"] == "2"
     assert dependency_choice["entries"]["bytes"] == "2"
@@ -327,6 +353,14 @@ def invariant_checks(reports):
         "entry-not-selected": "49996",
     }
 
+    residue_max = reports["digest-residue-grouped-max-entry-stress"]
+    assert residue_max["entries"]["total"] == "4"
+    assert residue_max["entries"]["indexBytes"] == "6"
+    assert residue_max["digests"]["total"] == "20"
+    assert residue_max["entries"]["byError"] == {
+        "entry-not-selected": "49996",
+    }
+
     schema = reports["invalid-schema-keeps-entries"]
     assert schema["status"] == 3
     assert schema["errors"] == ["bad-schema"]
@@ -366,6 +400,10 @@ def randomized_dependency_checks(reference):
             )
             if generator.random() < 0.08:
                 item["size"] = 1025
+            if generator.random() < 0.4:
+                item["rank"] = generator.randint(1, 8)
+            if generator.random() < 0.4:
+                item["tag"] = generator.choice(["core", "extra", "beta"])
             entries.append(item)
         document = {
             "schema": 5,
@@ -375,6 +413,18 @@ def randomized_dependency_checks(reference):
             "entries": entries,
             "segments": [],
         }
+        if trial % 2 == 0:
+            document["digestResidue"] = generator.randrange(31)
+        if trial % 3 == 0:
+            document["sizeResidue"] = generator.randrange(13)
+        if trial % 4 == 0:
+            document["rankLimit"] = generator.randint(0, 16)
+        if trial % 5 == 0:
+            document["selectLimit"] = generator.randint(0, 6)
+        if trial % 6 == 0:
+            document["allowedTags"] = generator.choice(
+                [["core"], ["core", "extra"], ["beta"], ["core", "extra", "beta"]]
+            )
         expected = oracle.report(copy.deepcopy(document))
         shipped = reference.build_report(copy.deepcopy(document))
         assert expected == shipped, f"dependency selector mismatch on trial {trial}"
@@ -396,13 +446,18 @@ def randomized_group_checks(reference):
         document_entries = []
         for index in range(count):
             group = 0 if index == 0 else generator.choice([None, 0, 1, 2, 3])
-            document_entries.append(entry(
+            item = entry(
                 uri=generator.choice(bases),
                 digests={f"alg{index:02d}": str(1 << index)},
                 size=generator.randint(1, 8),
                 index_bytes=generator.randint(1, 4),
                 index_group=group,
-            ))
+            )
+            if generator.random() < 0.4:
+                item["rank"] = generator.randint(1, 8)
+            if generator.random() < 0.4:
+                item["tag"] = generator.choice(["core", "extra", "beta"])
+            document_entries.append(item)
         document = {
             "schema": 5,
             "byteLimit": generator.randint(1, 20),
@@ -411,6 +466,18 @@ def randomized_group_checks(reference):
             "entries": document_entries,
             "segments": [],
         }
+        if trial % 3:
+            document["digestResidue"] = generator.randrange(31)
+        if trial % 4 == 0:
+            document["sizeResidue"] = generator.randrange(13)
+        if trial % 5 == 0:
+            document["rankLimit"] = generator.randint(0, 20)
+        if trial % 7 == 0:
+            document["selectLimit"] = generator.randint(0, 8)
+        if trial % 6 == 0:
+            document["allowedTags"] = generator.choice(
+                [["core"], ["core", "extra"], ["beta"], ["core", "extra", "beta"]]
+            )
         expected = oracle.report(copy.deepcopy(document))
         shipped = reference.build_report(copy.deepcopy(document))
         assert expected == shipped, f"grouped implementations disagree on trial {trial}"
@@ -438,10 +505,40 @@ def randomized_group_checks(reference):
                 sum(item["indexBytes"] for item in chosen) + len(groups)
             )
             digest_slots = sum(len(item["digests"]) for item in chosen)
+            digest_residue = sum(
+                int(value)
+                for item in chosen
+                for value in item["digests"].values()
+            ) % 31
+            size_residue = size % 13
+            rank_total = sum(item.get("rank", 0) for item in chosen)
+            if any(
+                "tag" in item
+                and "allowedTags" in document
+                and item["tag"] not in document["allowedTags"]
+                for item in chosen
+            ):
+                continue
             if (
                 size > document["byteLimit"]
                 or index_bytes > document["indexLimit"]
                 or digest_slots > document["digestLimit"]
+                or (
+                    "digestResidue" in document
+                    and digest_residue != document["digestResidue"]
+                )
+                or (
+                    "sizeResidue" in document
+                    and size_residue != document["sizeResidue"]
+                )
+                or (
+                    "rankLimit" in document
+                    and rank_total > document["rankLimit"]
+                )
+                or (
+                    "selectLimit" in document
+                    and len(chosen) > document["selectLimit"]
+                )
             ):
                 continue
             score = (
@@ -450,6 +547,7 @@ def randomized_group_checks(reference):
                 -index_bytes,
                 -digest_slots,
                 -sum(1 << group for group in groups),
+                -rank_total,
             )
             if best_score is None or score > best_score:
                 best_score = score
@@ -474,8 +572,12 @@ def randomized_group_checks(reference):
             ),
             -sum(len(item["digests"]) for item in chosen),
             -sum(1 << group for group in selected_groups),
+            -sum(item.get("rank", 0) for item in chosen),
         )
-        assert actual_score == best_score, f"grouped optimum mismatch on trial {trial}"
+        if best_score is None:
+            assert not chosen, f"unexpected selection on infeasible trial {trial}"
+        else:
+            assert actual_score == best_score, f"grouped optimum mismatch on trial {trial}"
 
 
 def run():
