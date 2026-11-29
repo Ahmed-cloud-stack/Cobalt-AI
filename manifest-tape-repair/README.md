@@ -119,6 +119,10 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   shared-page selection, trie ties, dependency cases, large-input performance,
   and arbitrary-precision digests. GPT-6.1 is not available in the local CLI, so
   portal calibration for v2.0.0 has not been run.
+- Version 2.0.1 preserves the v2.0.0 task contract and results. It adds a
+  dedicated verifier image and collects the submitted program and sample
+  report as artifacts so the isolated verifier can access them. Harbor ran
+  the separate-verifier controls successfully: Oracle 1, NOP 0.
 
 ## Running it
 
