@@ -1,0 +1,1 @@
+{"nodes":[{"fallback":null},{"fallback":null},{"fallback":"ok"},{"fallback":"fail"}],"arcs":[{"id":"a","from":0,"to":1,"weight":3,"cost":"1/2"},{"id":"b","from":0,"to":3,"weight":1,"cost":"-2"},{"id":"c","from":1,"to":2,"weight":2,"cost":"5/3"},{"id":"d","from":1,"to":3,"weight":1,"cost":"1"}],"base_queries":[0,1,2],"revisions":[]}
