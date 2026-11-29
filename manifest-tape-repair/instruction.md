@@ -47,6 +47,10 @@ are ignored.
   integers.
 - Each entry also has `size`, a JSON integer from 1 to 1024, and `indexBytes`,
   a JSON integer from 1 to 16. Booleans and floats are not integers.
+- An entry may have `requires`, an array of distinct original entry indices.
+  Every element must be a JSON integer in `[0, len(entries))`; booleans and
+  floats are not integers. Non-empty `requires` arrays are permitted only
+  when the input `entries` array has at most 24 elements.
 
 ## Repair rules
 
@@ -77,7 +81,10 @@ are ignored.
      5. `bad-size`: `size` is missing or is not an integer in `[1, 1024]`.
      6. `bad-indexBytes`: `indexBytes` is missing or is not an integer in
         `[1, 16]`.
-     7. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
+     7. `bad-requires`: `requires` is present but is not a list of distinct,
+        in-range JSON integer indices, or it is non-empty when the input has
+        more than 24 entries. A missing `requires` field means an empty list.
+     8. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
         least one retained string segment.
      Keep entries that pass these checks unchanged as candidates.
      - From the candidates, choose a maximum-size set whose total `size` does
@@ -86,6 +93,11 @@ are ignored.
        `digestLimit`, and in which no two URI bases are equal or have one base
        followed by `/` as a prefix of the other. Each base may contribute at
        most one entry. An entry consumes `len(entry["digests"])` digest slots.
+       The selection must also be dependency-closed: if a selected entry
+       requires an original index, that entry must also be selected. If the
+       referenced entry did not survive validation, the requiring candidate
+       cannot be selected. Cycles are allowed and can only be selected as a
+       complete dependency closure.
      - Compare selections by entry count first, then by smaller total `size`,
        then by smaller total `indexBytes`, then by fewer total digest slots.
        For remaining ties, split bases on `/` into trie components; empty
@@ -101,8 +113,13 @@ are ignored.
        three resource totals prefers the smallest original index. These rules
        define the unique selection. Drop every other candidate with reason
        `entry-not-selected`.
-       The capacities are bounded at 1024, 16, and 4; evaluating every subset
-       is not practical at the stated entry limit.
+       If any candidate has a non-empty `requires` list, after the four
+       selection metrics tie, prefer the selection whose sorted original
+       index list is lexicographically smallest. Otherwise use the trie tie
+       rules above.
+       The capacities are bounded at 1024, 16, and 4. Dependency-bearing
+       inputs are capped at 24 entries; dependency-free inputs may have up to
+       50,000 entries and require the bounded trie dynamic program.
      - If `byteLimit` is missing or invalid, add `invalid-byteLimit` and use
        zero for selection.
      - If `indexLimit` is missing or invalid, add `invalid-indexLimit` and use

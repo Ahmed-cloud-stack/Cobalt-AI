@@ -5,14 +5,20 @@ expected_sha256.json and samples_expected.json, produced by generate.py.
 """
 
 
-def entry(uri="https://a/b", media="x", digests=None, size=1, index_bytes=1):
-    return {
+def entry(
+    uri="https://a/b", media="x", digests=None, size=1, index_bytes=1,
+    requires=None,
+):
+    item = {
         "uri": uri,
         "mediaType": media,
         "digests": {"sha256": "1"} if digests is None else digests,
         "size": size,
         "indexBytes": index_bytes,
     }
+    if requires is not None:
+        item["requires"] = requires
+    return item
 
 
 def public_sample():
@@ -312,6 +318,104 @@ def held_out():
             entry("https://b/group///", digests={"sha256": "5"},
                   size=2, index_bytes=1),
         ],
+        "segments": [],
+    }))
+    cases.append(("dependency-closure-resource-choice", {
+        "schema": 4,
+        "byteLimit": 2,
+        "indexLimit": 2,
+        "digestLimit": 2,
+        "entries": [
+            entry("https://deps.example/first", size=1, requires=[2]),
+            entry("https://deps.example/independent", size=1),
+            entry("https://deps.example/required", size=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("dependency-prefix-conflict", {
+        "schema": 4,
+        "entries": [
+            entry("https://tree.example/root", requires=[1]),
+            entry("https://tree.example/root/leaf"),
+            entry("https://other.example/one"),
+            entry("https://other.example/two"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("dependency-invalid-target", {
+        "schema": 4,
+        "entries": [
+            entry("https://deps.example/needs-bad-entry", requires=[1]),
+            entry("https://deps.example/bad-entry", size=1025),
+            entry("https://deps.example/independent"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("dependency-cycle", {
+        "schema": 4,
+        "entries": [
+            entry("https://cycle.example/first", requires=[1]),
+            entry("https://cycle.example/second", requires=[0]),
+            entry("https://cycle.example/independent"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("dependency-lexicographic-tie", {
+        "schema": 4,
+        "byteLimit": 2,
+        "entries": [
+            entry("https://tie.example/first", requires=[2]),
+            entry("https://tie.example/second"),
+            entry("https://tie.example/third"),
+            entry("https://tie.example/fourth"),
+        ],
+        "segments": [],
+    }))
+    cases.append(("requires-not-list", {
+        "schema": 4,
+        "entries": [entry(requires="1")],
+        "segments": [],
+    }))
+    cases.append(("requires-duplicate", {
+        "schema": 4,
+        "entries": [entry(requires=[0, 0])],
+        "segments": [],
+    }))
+    cases.append(("requires-invalid-indices", {
+        "schema": 4,
+        "entries": [entry(requires=[True])],
+        "segments": [],
+    }))
+    cases.append(("requires-out-of-range", {
+        "schema": 4,
+        "entries": [entry(requires=[1])],
+        "segments": [],
+    }))
+    bounded_dependencies = [
+        entry("https://bounded.example/first", requires=[2]),
+        entry(uri="x"),
+        entry("https://bounded.example/third"),
+    ]
+    bounded_dependencies.extend(
+        entry(uri="x")
+        for index in range(3, 24)
+    )
+    cases.append(("dependency-input-boundary", {
+        "schema": 4,
+        "byteLimit": 2,
+        "entries": bounded_dependencies,
+        "segments": [],
+    }))
+    oversized_dependencies = [
+        entry("https://oversized.example/first", requires=[1])
+    ]
+    oversized_dependencies.extend(
+        entry(f"https://oversized.example/{index}")
+        for index in range(1, 25)
+    )
+    cases.append(("dependency-input-too-large", {
+        "schema": 4,
+        "entries": oversized_dependencies,
         "segments": [],
     }))
 

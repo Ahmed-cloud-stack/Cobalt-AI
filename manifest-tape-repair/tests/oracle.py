@@ -96,7 +96,7 @@ class Checker:
         return clean
 
     @staticmethod
-    def entry_problem(entry, segment_prefixes):
+    def entry_problem(entry, segment_prefixes, entry_count):
         if type(entry) is not dict:
             return "bad-entry"
         uri = entry.get("uri")
@@ -122,6 +122,17 @@ class Checker:
         index_bytes = entry.get("indexBytes")
         if not _int(index_bytes) or not 1 <= index_bytes <= 16:
             return "bad-indexBytes"
+        requires = entry.get("requires", [])
+        if (
+            type(requires) is not list
+            or (requires and entry_count > 24)
+            or any(
+                not _int(index) or not 0 <= index < entry_count
+                for index in requires
+            )
+            or len(set(requires)) != len(requires)
+        ):
+            return "bad-requires"
         marker = base + "/"
         if marker in segment_prefixes:
             return "segment-URI-prefix"
@@ -136,7 +147,7 @@ class Checker:
         candidates = []
         dropped = {}
         for index, entry in enumerate(entries):
-            problem = self.entry_problem(entry, segment_prefixes)
+            problem = self.entry_problem(entry, segment_prefixes, len(entries))
             if problem is None:
                 candidates.append(
                     (
@@ -145,6 +156,7 @@ class Checker:
                         entry["size"],
                         entry["indexBytes"],
                         len(entry["digests"]),
+                        tuple(entry.get("requires", [])),
                     )
                 )
             else:
@@ -152,90 +164,143 @@ class Checker:
                 self.note(problem)
                 self.dropped[problem] = self.dropped.get(problem, 0) + 1
 
-        root = {}
-        for index, base, size, index_bytes, digest_slots in candidates:
-            node = root
-            for component in base.split("/"):
-                node = node.setdefault(component, {})
-            choices = node.setdefault(None, {})
-            key = (size, index_bytes, digest_slots)
-            current = choices.get(key)
-            if current is None or index < current:
-                choices[key] = index
-
-        def choose(node):
-            table = {(0, 0, 0): (0, None)}
-            for component in sorted(key for key in node if key is not None):
-                child_table = choose(node[component])
-                combined = {}
-                table_states = sorted(table)
-                child_states = sorted(child_table)
-                for used_size, used_index_bytes, used_digest_slots in table_states:
-                    count, plan = table[
-                        (used_size, used_index_bytes, used_digest_slots)
-                    ]
-                    for child_size, child_index_bytes, child_digest_slots in child_states:
-                        total_size = used_size + child_size
-                        total_index_bytes = used_index_bytes + child_index_bytes
-                        total_digest_slots = used_digest_slots + child_digest_slots
-                        if (
-                            total_size > self.byte_limit
-                            or total_index_bytes > self.index_limit
-                            or total_digest_slots > self.digest_limit
-                        ):
-                            continue
-                        child_count, child_plan = child_table[
-                            (child_size, child_index_bytes, child_digest_slots)
-                        ]
-                        combined_count = count + child_count
-                        resource = (
-                            total_size,
-                            total_index_bytes,
-                            total_digest_slots,
-                        )
-                        previous = combined.get(resource)
-                        if previous is None or combined_count > previous[0]:
-                            combined[resource] = (
-                                combined_count,
-                                ("merge", plan, child_plan),
-                            )
-                table = combined
-
-            for (size, index_bytes, digest_slots), index in node.get(None, {}).items():
-                if (
-                    size <= self.byte_limit
-                    and index_bytes <= self.index_limit
-                    and digest_slots <= self.digest_limit
+        if any(candidate[5] for candidate in candidates):
+            candidate_count = len(candidates)
+            best_indices = ()
+            best_resources = (0, 0, 0)
+            best_score = (0, 0, 0, 0)
+            for mask in range(1, 1 << candidate_count):
+                chosen = [
+                    candidate
+                    for position, candidate in enumerate(candidates)
+                    if mask & (1 << position)
+                ]
+                chosen_indices = {candidate[0] for candidate in chosen}
+                if any(
+                    not set(candidate[5]).issubset(chosen_indices)
+                    for candidate in chosen
                 ):
-                    previous = table.get((size, index_bytes, digest_slots))
-                    if previous is None or previous[0] <= 1:
-                        table[(size, index_bytes, digest_slots)] = (
-                            1,
-                            ("entry", index),
-                        )
-            return table
+                    continue
+                if any(
+                    left[1] == right[1]
+                    or left[1].startswith(right[1] + "/")
+                    or right[1].startswith(left[1] + "/")
+                    for position, left in enumerate(chosen)
+                    for right in chosen[position + 1:]
+                ):
+                    continue
+                resources = (
+                    sum(candidate[2] for candidate in chosen),
+                    sum(candidate[3] for candidate in chosen),
+                    sum(candidate[4] for candidate in chosen),
+                )
+                if (
+                    resources[0] > self.byte_limit
+                    or resources[1] > self.index_limit
+                    or resources[2] > self.digest_limit
+                ):
+                    continue
+                score = (
+                    len(chosen),
+                    -resources[0],
+                    -resources[1],
+                    -resources[2],
+                )
+                indices = tuple(sorted(chosen_indices))
+                if score > best_score or (
+                    score == best_score
+                    and indices < best_indices
+                ):
+                    best_indices = indices
+                    best_resources = resources
+                    best_score = score
+            kept_indices = set(best_indices)
+            used = best_resources
+        else:
+            root = {}
+            for index, base, size, index_bytes, digest_slots, _ in candidates:
+                node = root
+                for component in base.split("/"):
+                    node = node.setdefault(component, {})
+                choices = node.setdefault(None, {})
+                key = (size, index_bytes, digest_slots)
+                current = choices.get(key)
+                if current is None or index < current:
+                    choices[key] = index
 
-        table = choose(root)
-        used = min(
-            table,
-            key=lambda resource: (
-                -table[resource][0],
-                resource[0],
-                resource[1],
-                resource[2],
-            ),
-        )
-        kept_indices = set()
-        plans = [table[used][1]]
-        while plans:
-            plan = plans.pop()
-            if plan is None:
-                continue
-            if plan[0] == "entry":
-                kept_indices.add(plan[1])
-            else:
-                plans.extend(plan[1:])
-        for index, _, _, _, _ in candidates:
+            def choose(node):
+                table = {(0, 0, 0): (0, None)}
+                for component in sorted(key for key in node if key is not None):
+                    child_table = choose(node[component])
+                    combined = {}
+                    table_states = sorted(table)
+                    child_states = sorted(child_table)
+                    for used_size, used_index_bytes, used_digest_slots in table_states:
+                        count, plan = table[
+                            (used_size, used_index_bytes, used_digest_slots)
+                        ]
+                        for child_size, child_index_bytes, child_digest_slots in child_states:
+                            total_size = used_size + child_size
+                            total_index_bytes = used_index_bytes + child_index_bytes
+                            total_digest_slots = used_digest_slots + child_digest_slots
+                            if (
+                                total_size > self.byte_limit
+                                or total_index_bytes > self.index_limit
+                                or total_digest_slots > self.digest_limit
+                            ):
+                                continue
+                            child_count, child_plan = child_table[
+                                (child_size, child_index_bytes, child_digest_slots)
+                            ]
+                            combined_count = count + child_count
+                            resource = (
+                                total_size,
+                                total_index_bytes,
+                                total_digest_slots,
+                            )
+                            previous = combined.get(resource)
+                            if previous is None or combined_count > previous[0]:
+                                combined[resource] = (
+                                    combined_count,
+                                    ("merge", plan, child_plan),
+                                )
+                    table = combined
+
+                for (size, index_bytes, digest_slots), index in node.get(None, {}).items():
+                    if (
+                        size <= self.byte_limit
+                        and index_bytes <= self.index_limit
+                        and digest_slots <= self.digest_limit
+                    ):
+                        previous = table.get((size, index_bytes, digest_slots))
+                        if previous is None or previous[0] <= 1:
+                            table[(size, index_bytes, digest_slots)] = (
+                                1,
+                                ("entry", index),
+                            )
+                return table
+
+            table = choose(root)
+            used = min(
+                table,
+                key=lambda resource: (
+                    -table[resource][0],
+                    resource[0],
+                    resource[1],
+                    resource[2],
+                ),
+            )
+            kept_indices = set()
+            plans = [table[used][1]]
+            while plans:
+                plan = plans.pop()
+                if plan is None:
+                    continue
+                if plan[0] == "entry":
+                    kept_indices.add(plan[1])
+                else:
+                    plans.extend(plan[1:])
+        for index, _, _, _, _, _ in candidates:
             if index not in kept_indices:
                 dropped[index] = "entry-not-selected"
                 self.note("entry-not-selected")

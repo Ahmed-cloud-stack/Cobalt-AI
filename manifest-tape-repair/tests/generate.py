@@ -5,6 +5,7 @@ Run from the task root:  python3 tests/generate.py
 import copy
 import importlib.util
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -15,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import oracle  # noqa: E402
-from cases import held_out, public_sample  # noqa: E402
+from cases import entry, held_out, public_sample  # noqa: E402
 from fingerprint import fingerprint  # noqa: E402
 
 
@@ -245,6 +246,47 @@ def invariant_checks(reports):
     assert tie_digest["entries"]["digestSlots"] == "2"
     assert tie_digest["digests"]["total"] == "7"
 
+    dependency_choice = reports["dependency-closure-resource-choice"]
+    assert dependency_choice["entries"]["total"] == "2"
+    assert dependency_choice["entries"]["bytes"] == "2"
+    assert dependency_choice["entries"]["byError"] == {
+        "entry-not-selected": "1",
+    }
+
+    dependency_conflict = reports["dependency-prefix-conflict"]
+    assert dependency_conflict["entries"]["total"] == "3"
+    assert dependency_conflict["entries"]["byError"] == {
+        "entry-not-selected": "1",
+    }
+
+    invalid_dependency = reports["dependency-invalid-target"]
+    assert invalid_dependency["entries"]["total"] == "1"
+    assert invalid_dependency["entries"]["byError"] == {
+        "bad-size": "1",
+        "entry-not-selected": "1",
+    }
+
+    dependency_cycle = reports["dependency-cycle"]
+    assert dependency_cycle["entries"]["total"] == "3"
+    assert dependency_cycle["entries"]["byError"] == {}
+
+    dependency_tie = reports["dependency-lexicographic-tie"]
+    assert dependency_tie["entries"]["total"] == "2"
+    assert dependency_tie["entries"]["bytes"] == "2"
+
+    dependency_boundary = reports["dependency-input-boundary"]
+    assert dependency_boundary["entries"]["total"] == "2"
+    assert dependency_boundary["entries"]["byError"] == {
+        "bad-entry-URI": "22",
+    }
+
+    dependency_oversized = reports["dependency-input-too-large"]
+    assert dependency_oversized["entries"]["total"] == "4"
+    assert dependency_oversized["entries"]["byError"] == {
+        "bad-requires": "1",
+        "entry-not-selected": "20",
+    }
+
     schema = reports["invalid-schema-keeps-entries"]
     assert schema["status"] == 3
     assert schema["errors"] == ["bad-schema"]
@@ -254,6 +296,47 @@ def invariant_checks(reports):
     unicode_case = reports["unicode-valid"]
     assert unicode_case["entries"]["total"] == "0"
     assert unicode_case["entries"]["byError"] == {"segment-URI-prefix": "1"}
+
+
+def randomized_dependency_checks(reference):
+    """Compare the exact selector with the independent exhaustive oracle."""
+    generator = random.Random(73129)
+    for trial in range(100):
+        count = generator.randint(2, 9)
+        entries = []
+        for index in range(count):
+            entry_requires = (
+                [count - 1]
+                if index == 0
+                else [
+                    required
+                    for required in range(count)
+                    if generator.random() < 0.15
+                ]
+            )
+            item = entry(
+                uri=(
+                    f"https://random.example/group{generator.randrange(4)}"
+                    f"/node{generator.randrange(6)}"
+                ),
+                size=generator.randint(1, 7),
+                index_bytes=generator.randint(1, 4),
+                requires=entry_requires,
+            )
+            if generator.random() < 0.08:
+                item["size"] = 1025
+            entries.append(item)
+        document = {
+            "schema": 5,
+            "byteLimit": generator.randint(0, 20),
+            "indexLimit": generator.randint(0, 12),
+            "digestLimit": generator.randint(0, 4),
+            "entries": entries,
+            "segments": [],
+        }
+        expected = oracle.report(copy.deepcopy(document))
+        shipped = reference.build_report(copy.deepcopy(document))
+        assert expected == shipped, f"dependency selector mismatch on trial {trial}"
 
 
 def run():
@@ -269,6 +352,7 @@ def run():
     for label, wanted in exact_checks().items():
         assert reports[label] == wanted, (label, reports[label], wanted)
     invariant_checks(reports)
+    randomized_dependency_checks(reference)
 
     sample = oracle.report(copy.deepcopy(public_sample()))
     assert sample == reference.build_report(copy.deepcopy(public_sample()))

@@ -28,8 +28,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
   followed by "/" is a prefix of any retained segment
 - Verify digest algorithm names (2-32 chars) and values (non-negative integer strings)
 - Drop invalid entries, logging original indices (up to 39999)
-- Choose the largest prefix-free set of valid entry URIs that fits both
-  numeric budgets and the digest-slot limit, with deterministic tie-breaking
+- Choose the largest prefix-free set of valid entry URIs that fits all three
+  resource limits and includes every required entry, with deterministic ties
 - Compute final manifest errors, including `entry-not-selected` for candidates
   omitted by the maximum-cardinality selection
 - Produce report with status, log, errors, entries (total, byError), digests (total, byAlgorithm), checksum
@@ -46,6 +46,9 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
 - Digest values are strings but must be summed as integers
 - Three coupled resource limits make selection a bounded knapsack over
   URI-prefix subtrees
+- Optional prerequisite links couple candidate validity to selection;
+  dependency-bearing inputs use a separate exact index-list tie rule and are
+  limited to 24 original entries
 - Checksum formula combines error name lengths and total digest sum modulo 2^64
 - Logging only first 40000 dropped entries requires careful index tracking
 - Segment URI prefix check uses the base URI (after rstrip("/")) + "/"
@@ -79,6 +82,8 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
    - A four-slot digest budget with mixed one-to-four-algorithm entries
    - Independent resource validation, duplicate-URI alternatives, and
      cross-budget tie-breaking
+   - Dependency closure, invalid prerequisites, cycles, URI conflicts,
+     requirement validation, the 24-entry boundary, and dependency tie-breaking
    - Nested and duplicate URI bases, byte limits, and tie-breaking in the
      maximum-cardinality selection
    - A 5002-digit digest, beyond Python's default integer conversion limit
@@ -93,7 +98,13 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   0); five fresh local blind attempts scored 0/5, with 90/91, 90/91, 89/91,
   82/91, and 83/91 checks passing. Failures included arbitrary-precision
   conversion, resource-selection mistakes, and prefix-index performance.
-  Portal calibration for v1.8.0 has not been run.
+- Portal calibration later reported GPT-6.1 solving 9/9 attempts on v1.8.0.
+  Version 1.9.0 adds prerequisite-closed selection. Harbor controls passed
+  (Oracle 1, NOP 0). Five fresh Copilot CLI blind workspaces scored 1/5 full
+  passes: 102/102, 100/102, 100/102, 82/102, and 101/102. The four incomplete
+  submissions failed on distinct selection, arbitrary-precision, and
+  50,000-entry performance cases; only one complete solve met the local gate.
+  Portal calibration for v1.9.0 has not been run.
 
 ## Running it
 

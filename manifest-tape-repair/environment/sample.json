@@ -21,7 +21,10 @@
       "indexBytes": 2,
       "digests": {
         "sha256": "5555555555"
-      }
+      },
+      "requires": [
+        0
+      ]
     }
   ],
   "segments": [

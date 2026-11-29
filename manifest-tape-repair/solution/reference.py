@@ -31,7 +31,7 @@ def valid_decimal(value):
     return isinstance(value, str) and CANONICAL.fullmatch(value) is not None
 
 
-def drop_reason(entry, segments):
+def drop_reason(entry, segments, entry_count):
     """Return the first drop reason for an entry, or None when it is valid."""
     if not isinstance(entry, dict):
         return "bad-entry"
@@ -58,6 +58,17 @@ def drop_reason(entry, segments):
     index_bytes = entry.get("indexBytes")
     if not is_json_integer(index_bytes) or not 1 <= index_bytes <= 16:
         return "bad-indexBytes"
+    raw_requires = entry.get("requires", [])
+    if not isinstance(raw_requires, list):
+        return "bad-requires"
+    if raw_requires and entry_count > 24:
+        return "bad-requires"
+    if any(
+        not is_json_integer(required)
+        or not 0 <= required < entry_count
+        for required in raw_requires
+    ) or len(set(raw_requires)) != len(raw_requires):
+        return "bad-requires"
     prefix = base + "/"
     position = bisect.bisect_left(segments, prefix)
     if position < len(segments) and segments[position].startswith(prefix):
@@ -65,10 +76,112 @@ def drop_reason(entry, segments):
     return None
 
 
-def select_candidates(candidates, byte_limit, index_limit, digest_limit):
+def select_with_dependencies(
+    candidates, byte_limit, index_limit, digest_limit
+):
+    count = len(candidates)
+    if not count:
+        return set(), 0, 0, 0
+
+    positions = {candidate[0]: position for position, candidate in enumerate(candidates)}
+    requirements = [0] * count
+    conflict_masks = [0] * count
+    missing_bit = 1 << count
+    for position, candidate in enumerate(candidates):
+        for required in candidate[5]:
+            required_position = positions.get(required)
+            requirements[position] |= (
+                1 << required_position
+                if required_position is not None
+                else missing_bit
+            )
+        base = candidate[1]
+        for other_position in range(position):
+            other_base = candidates[other_position][1]
+            if (
+                base == other_base
+                or base.startswith(other_base + "/")
+                or other_base.startswith(base + "/")
+            ):
+                conflict_masks[position] |= 1 << other_position
+                conflict_masks[other_position] |= 1 << position
+
+    state_count = 1 << count
+    size_sums = array("I", [0]) * state_count
+    index_sums = array("I", [0]) * state_count
+    digest_sums = array("I", [0]) * state_count
+    missing = array("I", [0]) * state_count
+    lexicographic_rank = array("I", [0]) * state_count
+    prefix_free = bytearray(state_count)
+    prefix_free[0] = 1
+
+    for mask in range(1, state_count):
+        bit = mask & -mask
+        position = bit.bit_length() - 1
+        previous = mask ^ bit
+        candidate = candidates[position]
+        size_sums[mask] = size_sums[previous] + candidate[2]
+        index_sums[mask] = index_sums[previous] + candidate[3]
+        digest_sums[mask] = digest_sums[previous] + candidate[4]
+        missing[mask] = (missing[previous] | requirements[position]) & ~mask
+        lexicographic_rank[mask] = (
+            lexicographic_rank[previous] | (1 << (count - position - 1))
+        )
+        prefix_free[mask] = (
+            prefix_free[previous]
+            and not (conflict_masks[position] & previous)
+        )
+
+    best_mask = 0
+    best_score = (0, 0, 0, 0)
+    for mask in range(1, state_count):
+        size = size_sums[mask]
+        index_bytes = index_sums[mask]
+        digest_slots = digest_sums[mask]
+        if (
+            not prefix_free[mask]
+            or missing[mask]
+            or size > byte_limit
+            or index_bytes > index_limit
+            or digest_slots > digest_limit
+        ):
+            continue
+        score = (mask.bit_count(), -size, -index_bytes, -digest_slots)
+        if (
+            score > best_score
+            or (
+                score == best_score
+                and lexicographic_rank[mask]
+                > lexicographic_rank[best_mask]
+            )
+        ):
+            best_mask = mask
+            best_score = score
+
+    selected = {
+        candidate[0]
+        for position, candidate in enumerate(candidates)
+        if best_mask & (1 << position)
+    }
+    return (
+        selected,
+        size_sums[best_mask],
+        index_sums[best_mask],
+        digest_sums[best_mask],
+    )
+
+
+def select_candidates(
+    candidates, byte_limit, index_limit, digest_limit
+):
+    if any(candidate[5] for candidate in candidates):
+        return select_with_dependencies(
+            candidates, byte_limit, index_limit, digest_limit
+        )
+
     children = [{}]
     node_candidates = [[]]
-    for index, base, size, index_bytes, digest_slots in candidates:
+    for index, base, size, index_bytes, digest_slots, _ in candidates:
         node = 0
         for component in base.split("/"):
             child = children[node].get(component)
@@ -259,7 +372,7 @@ def build_report(document):
     candidates = []
     dropped = {}
     for index, entry in enumerate(entries):
-        reason = drop_reason(entry, segments)
+        reason = drop_reason(entry, segments, len(entries))
         if reason is None:
             candidates.append((
                 index,
@@ -267,6 +380,7 @@ def build_report(document):
                 entry["size"],
                 entry["indexBytes"],
                 len(entry["digests"]),
+                tuple(entry.get("requires", [])),
             ))
         else:
             dropped[index] = reason
@@ -279,7 +393,7 @@ def build_report(document):
     ) = select_candidates(
         candidates, byte_limit, index_limit, digest_limit
     )
-    for index, _, _, _, _ in candidates:
+    for index, _, _, _, _, _ in candidates:
         if index not in selected:
             dropped[index] = "entry-not-selected"
 
