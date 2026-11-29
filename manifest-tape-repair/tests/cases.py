@@ -230,6 +230,12 @@ def held_out():
         "segments": [],
     }))
 
+    cases.append(("arbitrary-precision-digest", {
+        "schema": 7,
+        "entries": [entry(digests={"sha256": "1" + "0" * 5000 + "7"})],
+        "segments": [],
+    }))
+
     cases.append(("unicode-valid", {
         "schema": 6,
         "entries": [

@@ -5,9 +5,13 @@ only by tests/generate.py to produce fingerprints; the verifier never imports
 it and never imports the reference.
 """
 import re
+import sys
 
 MASK = (1 << 64) - 1
 DECIMAL = re.compile(r"\A(?:0|[1-9][0-9]*)\Z")
+
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 
 
 def _int(value):

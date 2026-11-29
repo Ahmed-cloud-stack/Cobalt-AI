@@ -8,6 +8,9 @@ import json
 import sys
 from pathlib import Path
 
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -106,6 +109,12 @@ def invariant_checks(reports):
     assert large["digests"]["byAlgorithm"]["md5"] == str(2**64)
     assert large["digests"]["byAlgorithm"]["crc32"] == str(2**64 + 12345)
     assert large["checksum"] == str(total % (1 << 64))
+
+    arbitrary = reports["arbitrary-precision-digest"]
+    huge_value = "1" + "0" * 5000 + "7"
+    assert arbitrary["digests"]["total"] == huge_value
+    assert arbitrary["digests"]["byAlgorithm"] == {"sha256": huge_value}
+    assert arbitrary["checksum"] == str(int(huge_value) % (1 << 64))
 
     schema = reports["invalid-schema-keeps-entries"]
     assert schema["status"] == 3

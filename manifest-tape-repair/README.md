@@ -54,6 +54,7 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
    - Segment URI prefix conflicts
    - Empty entries list
    - Large manifests near limits (16000 entries, large digests)
+   - A 5002-digit digest, beyond Python's default integer conversion limit
    - Error identifier sorting and uniqueness
    - Checksum computation
 

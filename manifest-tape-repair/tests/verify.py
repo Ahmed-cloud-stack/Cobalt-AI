@@ -29,13 +29,16 @@ def attempt(program, data, expected):
     with tempfile.TemporaryDirectory(prefix="tape-repair-") as scratch:
         folder = Path(scratch)
         folder.chmod(0o755)
+        output_dir = folder / "result"
+        output_dir.mkdir()
+        output_dir.chmod(0o777)
         source = folder / "input.json"
         source.write_text(
             json.dumps(data, separators=(",", ":"), ensure_ascii=False),
             encoding="utf-8",
         )
         source.chmod(0o444)
-        output = folder / "output.json"
+        output = output_dir / "output.json"
         output.touch()
         output.chmod(0o666)
         try:
