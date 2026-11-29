@@ -15,7 +15,15 @@ Inputs may contain up to 50,000 entries and 50,000 string segments. The
 algorithm in its `digests` object. The
 program must finish within the stated time limit at those sizes; avoid
 comparing every entry with every segment. The maximum-count performance cases
-use URI and segment strings no longer than 64 characters.
+use URI and segment strings no longer than 64 characters. The 50,000-entry
+performance cases exercise only the three core capacities (`byteLimit`,
+`indexLimit`, `digestLimit`) together with the URI prefix-free trie and shared
+`indexGroup` pages; they do not combine that maximum entry count with the
+optional `digestResidue`, `sizeResidue`, `rankLimit`, or `selectLimit`
+constraints. Those optional constraints are still fully in scope for
+correctness on inputs of any size, but the stated time limit is guaranteed
+only for the maximum-count cases described above; a solution is free to use a
+different algorithm when the optional constraints are present.
 
 During held-out verification, the program runs as unprivileged UID 65534.
 Ensure the program and any files it reads are readable by that account and
