@@ -91,9 +91,14 @@ def drop_reason(entry, segments, entry_count, allowed_tags):
     return None
 
 
+def pooled_usage(size, index_bytes, digest_slots, pool_weight):
+    """Effective pooled usage charged against poolLimit."""
+    return size + index_bytes + pool_weight * digest_slots
+
+
 def select_with_dependencies(
     candidates, byte_limit, index_limit, digest_limit, digest_residue,
-    size_residue, rank_limit, select_limit,
+    size_residue, rank_limit, select_limit, pool_limit, pool_weight,
 ):
     count = len(candidates)
     if not count:
@@ -195,6 +200,11 @@ def select_with_dependencies(
                 select_limit is not None
                 and selected_count > select_limit
             )
+            or (
+                pool_limit is not None
+                and pooled_usage(size, index_bytes, digest_slots, pool_weight)
+                > pool_limit
+            )
         ):
             continue
         score = (
@@ -230,7 +240,7 @@ def select_with_dependencies(
 
 def select_grouped_candidates(
     candidates, byte_limit, index_limit, digest_limit, digest_residue,
-    size_residue, rank_limit, select_limit,
+    size_residue, rank_limit, select_limit, pool_limit, pool_weight,
 ):
     track_rank = rank_limit is not None
     track_size_residue = size_residue is not None
@@ -316,6 +326,16 @@ def select_grouped_candidates(
                             select_limit is not None
                             and combined_count > select_limit
                         )
+                        or (
+                            pool_limit is not None
+                            and pooled_usage(
+                                total_size,
+                                total_index_bytes + groups.bit_count(),
+                                total_digest_slots,
+                                pool_weight,
+                            )
+                            > pool_limit
+                        )
                     ):
                         continue
                     child_count, child_plan = child_table[child_state]
@@ -351,6 +371,13 @@ def select_grouped_candidates(
                 and digest_slots <= digest_limit
                 and (rank_limit is None or rank <= rank_limit)
                 and (select_limit is None or select_limit >= 1)
+                and (
+                    pool_limit is None
+                    or pooled_usage(
+                        size, index_bytes + groups.bit_count(),
+                        digest_slots, pool_weight,
+                    ) <= pool_limit
+                )
             ):
                 previous = options.get(key)
                 if previous is None or index < previous:
@@ -399,25 +426,26 @@ def select_grouped_candidates(
 
 def select_candidates(
     candidates, byte_limit, index_limit, digest_limit, digest_residue,
-    size_residue, rank_limit, select_limit,
+    size_residue, rank_limit, select_limit, pool_limit, pool_weight,
 ):
     if digest_residue == -1 or size_residue == -1:
         return set(), 0, 0, 0
     if any(candidate[5] for candidate in candidates):
         return select_with_dependencies(
             candidates, byte_limit, index_limit, digest_limit, digest_residue,
-            size_residue, rank_limit, select_limit,
+            size_residue, rank_limit, select_limit, pool_limit, pool_weight,
         )
     if (
         digest_residue is not None
         or size_residue is not None
         or rank_limit is not None
         or select_limit is not None
+        or pool_limit is not None
         or any(candidate[6] is not None for candidate in candidates)
     ):
         return select_grouped_candidates(
             candidates, byte_limit, index_limit, digest_limit, digest_residue,
-            size_residue, rank_limit, select_limit,
+            size_residue, rank_limit, select_limit, pool_limit, pool_weight,
         )
 
     children = [{}]
@@ -646,6 +674,24 @@ def build_report(document):
             select_limit = 0
             errors.add("invalid-selectLimit")
 
+    pool_weight = 1
+    if "poolWeight" in document:
+        raw_pool_weight = document["poolWeight"]
+        if is_json_integer(raw_pool_weight) and 1 <= raw_pool_weight <= 16:
+            pool_weight = raw_pool_weight
+        else:
+            pool_weight = 0
+            errors.add("invalid-poolWeight")
+
+    pool_limit = None
+    if "poolLimit" in document:
+        raw_pool_limit = document["poolLimit"]
+        if is_json_integer(raw_pool_limit) and 0 <= raw_pool_limit <= 4096:
+            pool_limit = raw_pool_limit
+        else:
+            pool_limit = 0
+            errors.add("invalid-poolLimit")
+
     allowed_tags = None
     if "allowedTags" in document:
         raw_allowed = document["allowedTags"]
@@ -692,7 +738,7 @@ def build_report(document):
         selected_digest_slots,
     ) = select_candidates(
         candidates, byte_limit, index_limit, digest_limit, digest_residue,
-        size_residue, rank_limit, select_limit,
+        size_residue, rank_limit, select_limit, pool_limit, pool_weight,
     )
     for index, _, _, _, _, _, _, _, _ in candidates:
         if index not in selected:

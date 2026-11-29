@@ -1220,6 +1220,127 @@ def held_out():
         "segments": [],
     }))
 
+    # --- poolLimit / poolWeight dimension (pooled cross-capacity budget) ---
+    # poolLimit couples size + indexBytes + poolWeight*digestSlots into one
+    # budget, so an implementation that checks the three knapsacks
+    # independently selects a different set whenever the pool binds.
+    cases.append(("pool-limit-binds-to-smaller-set", {
+        "schema": 5, "poolWeight": 3, "poolLimit": 20,
+        "entries": [
+            entry("https://a/big", size=10, index_bytes=5,
+                  digests={"sha256": "1"}),
+            entry("https://a/many", size=2, index_bytes=2,
+                  digests={"sha256": "1", "md5": "1", "sha1": "1"}),
+            entry("https://b/one", size=3, index_bytes=1,
+                  digests={"sha256": "1"}),
+            entry("https://b/two", size=3, index_bytes=1,
+                  digests={"sha256": "1"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-zero-blocks-all", {
+        "schema": 5, "poolWeight": 1, "poolLimit": 0,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-weight-zero-ignores-digest-slots", {
+        "schema": 5, "poolWeight": 0, "poolLimit": 5,
+        "entries": [
+            entry("https://a/x", size=9, index_bytes=1,
+                  digests={"sha256": "1"}),
+            entry("https://b/y", size=1, index_bytes=1, digests={}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-weight-max-amplifies-slots", {
+        "schema": 5, "poolWeight": 16, "poolLimit": 7,
+        "entries": [
+            entry("https://a/x", size=1, index_bytes=1,
+                  digests={"sha256": "1"}),
+            entry("https://b/y", size=1, index_bytes=1,
+                  digests={"sha256": "1", "md5": "1"}),
+            entry("https://c/z", size=2, index_bytes=1,
+                  digests={"sha256": "1"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-invalid-negative", {
+        "schema": 5, "poolLimit": -1,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-invalid-bool", {
+        "schema": 5, "poolLimit": True,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-invalid-string", {
+        "schema": 5, "poolLimit": "20",
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-weight-invalid-negative", {
+        "schema": 5, "poolWeight": -1, "poolLimit": 40,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-weight-invalid-zero", {
+        "schema": 5, "poolWeight": 0, "poolLimit": 40,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-weight-invalid-bool", {
+        "schema": 5, "poolWeight": True, "poolLimit": 40,
+        "entries": [entry("https://a/x")],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-missing-no-constraint", {
+        "schema": 5,
+        "entries": [
+            entry("https://a/x", size=1024, index_bytes=16,
+                  digests={"sha256": "1", "md5": "1", "sha1": "1",
+                           "blake2": "1"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-with-group-pages", {
+        "schema": 5, "poolWeight": 2, "poolLimit": 12,
+        "entries": [
+            entry("https://a/x", size=3, index_bytes=2, index_group=1,
+                  digests={"sha256": "1"}),
+            entry("https://a/y", size=3, index_bytes=2, index_group=2,
+                  digests={"sha256": "1"}),
+            entry("https://b/z", size=2, index_bytes=1, index_group=1,
+                  digests={"sha256": "1"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-with-rank-and-select", {
+        "schema": 5, "poolWeight": 1, "poolLimit": 10,
+        "rankLimit": 3, "selectLimit": 2,
+        "entries": [
+            entry("https://a/x", size=4, index_bytes=2, rank=2,
+                  digests={"sha256": "1"}),
+            entry("https://b/y", size=2, index_bytes=1, rank=1,
+                  digests={"sha256": "1"}),
+            entry("https://c/z", size=2, index_bytes=1, rank=1,
+                  digests={"sha256": "1"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("pool-limit-with-digest-residue", {
+        "schema": 5, "poolWeight": 2, "poolLimit": 14, "digestResidue": 2,
+        "entries": [
+            entry("https://a/x", size=3, index_bytes=1,
+                  digests={"sha256": "1"}),
+            entry("https://b/y", size=3, index_bytes=1,
+                  digests={"sha256": "1"}),
+            entry("https://c/z", size=2, index_bytes=1,
+                  digests={"sha256": "1", "md5": "1"}),
+        ],
+        "segments": [],
+    }))
+
     for label, document in cases:
         if label != "budget-missing" and isinstance(document, dict):
             document.setdefault("byteLimit", 1024)

@@ -88,6 +88,22 @@ class Checker:
             else:
                 self.select_limit = 0
                 self.note("invalid-selectLimit")
+        self.pool_weight = 1
+        if "poolWeight" in self.document:
+            pool_weight = self.document["poolWeight"]
+            if _int(pool_weight) and 1 <= pool_weight <= 16:
+                self.pool_weight = pool_weight
+            else:
+                self.pool_weight = 0
+                self.note("invalid-poolWeight")
+        self.pool_limit = None
+        if "poolLimit" in self.document:
+            pool_limit = self.document["poolLimit"]
+            if _int(pool_limit) and 0 <= pool_limit <= 4096:
+                self.pool_limit = pool_limit
+            else:
+                self.pool_limit = 0
+                self.note("invalid-poolLimit")
         self.allowed_tags = None
         if "allowedTags" in self.document:
             allowed = self.document["allowedTags"]
@@ -290,6 +306,15 @@ class Checker:
                 if self.select_limit is not None and len(chosen) > self.select_limit:
                     continue
                 if (
+                    self.pool_limit is not None
+                    and (
+                        resources[0] + resources[1]
+                        + self.pool_weight * resources[2]
+                    )
+                    > self.pool_limit
+                ):
+                    continue
+                if (
                     self.size_residue is not None
                     and sum(candidate[2] for candidate in chosen) % 13
                     != self.size_residue
@@ -327,6 +352,7 @@ class Checker:
                 or track_rank
                 or track_size_residue
                 or self.select_limit is not None
+                or self.pool_limit is not None
             )
             root = {}
             for (
@@ -422,6 +448,16 @@ class Checker:
                                     self.rank_limit is not None
                                     and total_rank > self.rank_limit
                                 )
+                                or (
+                                    self.pool_limit is not None
+                                    and (
+                                        total_size
+                                        + total_index_bytes
+                                        + groups.bit_count()
+                                        + self.pool_weight * total_digest_slots
+                                    )
+                                    > self.pool_limit
+                                )
                             ):
                                 continue
                             child_count, child_plan = child_table[child_state]
@@ -464,6 +500,16 @@ class Checker:
                         and (
                             self.select_limit is None
                             or self.select_limit >= 1
+                        )
+                        and (
+                            self.pool_limit is None
+                            or (
+                                size
+                                + index_bytes
+                                + groups.bit_count()
+                                + self.pool_weight * digest_slots
+                            )
+                            <= self.pool_limit
                         )
                     ):
                         previous = table.get(resource)

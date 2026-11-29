@@ -425,6 +425,9 @@ def randomized_dependency_checks(reference):
             document["allowedTags"] = generator.choice(
                 [["core"], ["core", "extra"], ["beta"], ["core", "extra", "beta"]]
             )
+        if trial % 3 == 1:
+            document["poolWeight"] = generator.choice([0, 1, 2, 3, 16])
+            document["poolLimit"] = generator.randint(0, 40)
         expected = oracle.report(copy.deepcopy(document))
         shipped = reference.build_report(copy.deepcopy(document))
         assert expected == shipped, f"dependency selector mismatch on trial {trial}"
@@ -478,6 +481,9 @@ def randomized_group_checks(reference):
             document["allowedTags"] = generator.choice(
                 [["core"], ["core", "extra"], ["beta"], ["core", "extra", "beta"]]
             )
+        if trial % 3 == 1:
+            document["poolWeight"] = generator.choice([0, 1, 2, 3, 16])
+            document["poolLimit"] = generator.randint(0, 40)
         expected = oracle.report(copy.deepcopy(document))
         shipped = reference.build_report(copy.deepcopy(document))
         assert expected == shipped, f"grouped implementations disagree on trial {trial}"
@@ -538,6 +544,15 @@ def randomized_group_checks(reference):
                 or (
                     "selectLimit" in document
                     and len(chosen) > document["selectLimit"]
+                )
+                or (
+                    "poolLimit" in document
+                    and (
+                        size
+                        + index_bytes
+                        + document.get("poolWeight", 1) * digest_slots
+                    )
+                    > document["poolLimit"]
                 )
             ):
                 continue

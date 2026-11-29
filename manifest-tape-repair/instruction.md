@@ -62,6 +62,10 @@ are ignored.
   integers.
 - `selectLimit`: optional JSON integer from 0 to 12. Booleans and floats are
   not integers.
+- `poolLimit`: optional JSON integer from 0 to 4096. Booleans and floats are
+  not integers.
+- `poolWeight`: optional JSON integer from 1 to 16. Booleans and floats are
+  not integers. Defaults to 1 when absent.
 - `allowedTags`: optional JSON array of distinct tag strings. Each element must
   be a string of 1 to 16 characters drawn from `[a-z0-9-]`, and the elements
   must be unique. A non-array value, a non-string element, an element outside
@@ -132,6 +136,16 @@ are ignored.
        other. Each base may contribute at most one entry. An entry consumes
        `len(entry["digests"])` digest slots. The rank of an entry without
        `rank` is 0.
+       When `poolLimit` is present and valid, the selection must also satisfy
+       the pooled budget: the sum of `pool_usage = size + effective index
+       usage + poolWeight * digest slots` over the selected entries, taken as
+       a single combined total, must not exceed `poolLimit`. The pool is one
+       shared budget that couples the three per-capacity resources (total
+       `size`, effective index usage, and `poolWeight` times total digest
+       slots); it is not three separate limits, so a set that fits each of
+       `byteLimit`, `indexLimit`, and `digestLimit` on its own may still
+       exceed `poolLimit` and be infeasible. `poolWeight` defaults to 1 when
+       absent.
        Effective index usage is the sum of selected entries' `indexBytes` plus
        one page byte for each distinct `indexGroup` among selected entries.
        If `digestResidue` is present and valid, the sum of all digest values
@@ -203,6 +217,11 @@ are ignored.
        zero for selection.
      - If `selectLimit` is present but invalid, add `invalid-selectLimit` and
        use zero for selection.
+     - If `poolLimit` is present but invalid, add `invalid-poolLimit` and use
+       zero for selection.
+     - If `poolWeight` is present but invalid, add `invalid-poolWeight` and
+       use zero for the weight (so only `size + effective index usage` counts
+       against the pool).
      - If `allowedTags` is present but invalid, add `invalid-allowedTags`.
      Add `no-entries` whenever the repaired entry array is empty.
 3. `errors` is the sorted, duplicate-free array of every error identifier

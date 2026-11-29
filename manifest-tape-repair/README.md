@@ -154,16 +154,27 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
   prefix-free trie, shared index pages, prerequisite links, and the
   modulo-31 digest residue, so a solution that mishandles any one of them
   fails many held-out inputs.
+- Version 3.1.0 adds a pooled cross-capacity budget: an optional `poolLimit`
+  with a `poolWeight` multiplier (default 1). The pool is a single shared
+  budget over `size + effective index usage + poolWeight * digest slots`, so
+  it couples the three per-capacity resources that were previously checked
+  independently. A set that fits `byteLimit`, `indexLimit`, and `digestLimit`
+  on its own can still exceed `poolLimit` and be infeasible, so a solution
+  that validates the three knapsacks separately picks a different (wrong)
+  selection whenever the pool binds. Adds structural errors
+  `invalid-poolLimit` and `invalid-poolWeight`.
 
 ## Calibration
 
 Portal calibration for v2.0.0 showed GPT-6.1 solving 6/6 (100%), far above
-the at-most-3-of-10 (30%) target, so the task was hardened in v3.0.0. Local
-controls on the hardened contract: Oracle (reference solution) 173/173,
-NOP (do-nothing starter) 0/173.
+the at-most-3-of-10 (30%) target, and v3.0.0 also scored 6/6 on the portal,
+so the task was hardened again in v3.1.0. Local controls on the v3.1.0
+contract: Oracle (reference solution) 187/187, NOP (do-nothing starter)
+0/187.
 
-Blind calibration (five isolated agents given only `instruction.md` and the
-starter placeholder, graded by a verifier that excludes all answer logic):
+Blind calibration for v3.0.0 (five isolated agents given only
+`instruction.md` and the starter placeholder, graded by a verifier that
+excludes all answer logic):
 
 | Agent | Checks passed |
 | --- | --- |
@@ -175,7 +186,14 @@ starter placeholder, graded by a verifier that excludes all answer logic):
 
 Zero of the five blind agents passed every check, and each failed across many
 distinct inputs (validation priority, tie-breaks, dependency closure, shared
-index pages, arbitrary-precision digests), meeting the target difficulty.
+index pages, arbitrary-precision digests).
+
+An important caveat carried forward: these local blind agents run on a
+weaker model than the portal grader, so a low local score does **not**
+predict the portal GPT-6.1 pass rate — v3.0.0 scored 0/5 locally yet 6/6 on
+the portal. The local gate therefore verifies *correctness* (Oracle/NOP
+controls and reference-vs-oracle agreement), while the portal GPT-6.1 rate
+can only be measured by running the task on the portal itself.
 
 ## Running it
 
