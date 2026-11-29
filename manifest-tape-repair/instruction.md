@@ -14,6 +14,11 @@ finish within the stated time limit at those sizes; avoid comparing every
 entry with every segment. The maximum-count performance cases use URI and
 segment strings no longer than 64 characters.
 
+During held-out verification, the program runs as unprivileged UID 65534.
+Ensure the program and any files it reads are readable by that account and
+their parent directories are traversable. The input file is read-only; the
+output file's parent directory is writable.
+
 ## Input
 
 `INPUT` is one JSON value. It is normally an object with the keys `schema`,

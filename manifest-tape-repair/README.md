@@ -11,6 +11,8 @@ The installed tool is a placeholder: it reads the input JSON and writes a fixed 
   two segments, and a byte limit of 3
 - Python 3.12 standard library, offline, 4096 MiB memory, 60-second per-input
   limit (the verifier has a 900-second overall timeout)
+- Held-out runs execute as unprivileged UID 65534; the program and its
+  supporting files must be readable, and the output directory writable
 - CLI: `python3 -I -S /app/tape_repair.py INPUT OUTPUT`
 
 ## What the agent must get right
@@ -74,7 +76,8 @@ The verifier in `tests/verify.py` generates held-out test cases, runs the candid
    - Checksum computation
 - Harbor controls: Oracle reward 1 and NOP reward 0.
 - v1.6.0 calibration: five fresh blind attempts scored 0, 0, 0, 1, 0.
-  Timeout-only failures were repeated on a quiet runner and reproduced.
+  Timeout-only failures were repeated on a quiet runner and reproduced;
+  v1.6.1 documents the verifier's execution user and retains Oracle 1 / NOP 0.
 
 ## Running it
 
