@@ -5,12 +5,13 @@ expected_sha256.json and samples_expected.json, produced by generate.py.
 """
 
 
-def entry(uri="https://a/b", media="x", digests=None, size=1):
+def entry(uri="https://a/b", media="x", digests=None, size=1, index_bytes=1):
     return {
         "uri": uri,
         "mediaType": media,
         "digests": {"sha256": "1"} if digests is None else digests,
         "size": size,
+        "indexBytes": index_bytes,
     }
 
 
@@ -18,18 +19,22 @@ def public_sample():
     return {
         "schema": 5,
         "byteLimit": 3,
+        "indexLimit": 3,
+        "digestLimit": 3,
         "entries": [
             {
                 "uri": "https://example.com/asset1",
                 "mediaType": "application/json",
                 "digests": {"sha256": "1234567890", "md5": "987654321"},
                 "size": 1,
+                "indexBytes": 1,
             },
             {
                 "uri": "https://example.com/asset2",
                 "mediaType": "text/plain",
                 "digests": {"sha256": "5555555555"},
                 "size": 2,
+                "indexBytes": 2,
             },
         ],
         "segments": [
@@ -181,6 +186,20 @@ def held_out():
         "entries": [entry(size=1025)],
         "segments": [],
     }))
+    cases.append(("entry-indexBytes-missing", {
+        "schema": 4,
+        "entries": [{
+            "uri": "https://a/b", "mediaType": "x", "digests": {"sha256": "1"},
+            "size": 1,
+        }],
+        "segments": [],
+    }))
+    cases.append(("entry-indexBytes-invalid", {
+        "schema": 4, "entries": [entry(index_bytes=True)], "segments": [],
+    }))
+    cases.append(("entry-indexBytes-too-large", {
+        "schema": 4, "entries": [entry(index_bytes=17)], "segments": [],
+    }))
     cases.append(("budget-invalid", {
         "schema": 4,
         "byteLimit": True,
@@ -202,6 +221,97 @@ def held_out():
         "schema": 4,
         "byteLimit": 0,
         "entries": [entry()],
+        "segments": [],
+    }))
+    cases.append(("index-budget-invalid", {
+        "schema": 4, "indexLimit": True, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("index-budget-out-of-range", {
+        "schema": 4, "indexLimit": 17, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("index-budget-missing", {
+        "schema": 4, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("index-budget-zero", {
+        "schema": 4, "indexLimit": 0, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("two-resource-choice", {
+        "schema": 4,
+        "byteLimit": 5,
+        "indexLimit": 3,
+        "entries": [
+            entry("https://a/large-index", size=1, index_bytes=3),
+            entry("https://a/medium", size=2, index_bytes=2),
+            entry("https://a/small", size=3, index_bytes=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("duplicate-base-resource-alternatives", {
+        "schema": 4,
+        "byteLimit": 5,
+        "indexLimit": 2,
+        "entries": [
+            entry("https://a/reused", digests={"sha256": "11"},
+                  size=1, index_bytes=2),
+            entry("https://a/reused///", digests={"sha256": "22"},
+                  size=4, index_bytes=1),
+            entry("https://a/other", digests={"sha256": "33"},
+                  size=1, index_bytes=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("tie-smaller-indexBytes", {
+        "schema": 4,
+        "byteLimit": 4,
+        "indexLimit": 4,
+        "entries": [
+            entry("https://a/group", size=2, index_bytes=3),
+            entry("https://a/group///", size=2, index_bytes=1),
+            entry("https://b/group", size=2, index_bytes=1),
+            entry("https://b/group///", size=2, index_bytes=1),
+        ],
+        "segments": [],
+    }))
+    cases.append(("digest-limit-invalid", {
+        "schema": 4, "digestLimit": True, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("digest-limit-out-of-range", {
+        "schema": 4, "digestLimit": 5, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("digest-limit-missing", {
+        "schema": 4, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("digest-limit-zero", {
+        "schema": 4, "digestLimit": 0, "entries": [entry()], "segments": [],
+    }))
+    cases.append(("digest-slot-selection", {
+        "schema": 4,
+        "byteLimit": 4,
+        "indexLimit": 4,
+        "digestLimit": 3,
+        "entries": [
+            entry("https://a/multi", digests={"sha256": "1", "md5": "2"}),
+            entry("https://a/one", digests={"sha256": "3"}),
+            entry("https://a/two", digests={"sha256": "4"}),
+            entry("https://a/three", digests={"sha256": "5"}),
+        ],
+        "segments": [],
+    }))
+    cases.append(("tie-fewer-digest-slots", {
+        "schema": 4,
+        "byteLimit": 4,
+        "indexLimit": 4,
+        "digestLimit": 4,
+        "entries": [
+            entry("https://a/group", digests={"sha256": "1", "md5": "2"},
+                  size=2, index_bytes=1),
+            entry("https://a/group///", digests={"sha256": "3"},
+                  size=2, index_bytes=1),
+            entry("https://b/group", digests={"sha256": "4"},
+                  size=2, index_bytes=1),
+            entry("https://b/group///", digests={"sha256": "5"},
+                  size=2, index_bytes=1),
+        ],
         "segments": [],
     }))
 
@@ -404,18 +514,27 @@ def held_out():
         "segments": [],
     }))
 
-    dense_groups = 48
+    dense_groups = 6
     dense_entries = []
     for group in range(dense_groups):
         base = f"https://dense.example/group{group:03d}"
-        dense_entries.append(entry(base, digests={"sha256": "1"}, size=1024))
+        dense_entries.append(entry(
+            base, digests={"sha256": "1"}, size=1024, index_bytes=16
+        ))
         for size in range(1, 1025):
+            slot_count = 1 + (size - 1) % 4
+            algorithms = ["sha256", "md5", "crc32", "blake2"]
             dense_entries.append(entry(
-                f"{base}/v{size:04d}", digests={"sha256": "1"}, size=size
+                f"{base}/v{size:04d}",
+                digests={algorithm: "1" for algorithm in algorithms[:slot_count]},
+                size=size,
+                index_bytes=1 + (1024 - size) % 16,
             ))
     cases.append(("budget-dp-stress", {
         "schema": 7,
         "byteLimit": 1024,
+        "indexLimit": 16,
+        "digestLimit": 4,
         "entries": dense_entries,
         "segments": [],
     }))
@@ -457,5 +576,9 @@ def held_out():
     for label, document in cases:
         if label != "budget-missing" and isinstance(document, dict):
             document.setdefault("byteLimit", 1024)
+        if label != "index-budget-missing" and isinstance(document, dict):
+            document.setdefault("indexLimit", 16)
+        if label != "digest-limit-missing" and isinstance(document, dict):
+            document.setdefault("digestLimit", 4)
 
     return cases

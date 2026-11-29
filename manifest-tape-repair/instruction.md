@@ -9,10 +9,13 @@ and its standard library. The program may read `INPUT` and write `OUTPUT`. It
 runs offline with a 4096 MiB address-space limit and a 60-second wall-clock
 limit per input document.
 Inputs may contain up to 50,000 entries and 50,000 string segments. The
-`byteLimit` is at most 1024 and each entry size is at most 1024. The program must
-finish within the stated time limit at those sizes; avoid comparing every
-entry with every segment. The maximum-count performance cases use URI and
-segment strings no longer than 64 characters.
+`byteLimit` is at most 1024 and each entry size is at most 1024. The
+`indexLimit` is at most 16 and each entry's `indexBytes` is at most 16. The
+`digestLimit` is at most 4; each selected entry consumes one slot per digest
+algorithm in its `digests` object. The
+program must finish within the stated time limit at those sizes; avoid
+comparing every entry with every segment. The maximum-count performance cases
+use URI and segment strings no longer than 64 characters.
 
 During held-out verification, the program runs as unprivileged UID 65534.
 Ensure the program and any files it reads are readable by that account and
@@ -22,7 +25,8 @@ output file's parent directory is writable.
 ## Input
 
 `INPUT` is one JSON value. It is normally an object with the keys `schema`,
-`entries`, `segments`, and `byteLimit`; other keys are ignored.
+`entries`, `segments`, `byteLimit`, `indexLimit`, and `digestLimit`; other keys
+are ignored.
 
 - `schema`: a JSON integer in `[3, 7]`. JSON booleans and floats are not
   integers.
@@ -37,14 +41,19 @@ output file's parent directory is writable.
   Non-string elements are discarded and reported.
 - `byteLimit`: a JSON integer from 0 to 1024. Booleans and floats are not
   integers.
-- Each entry also has `size`, a JSON integer from 1 to 1024. Booleans and
-  floats are not integers.
+- `indexLimit`: a JSON integer from 0 to 16. Booleans and floats are not
+  integers.
+- `digestLimit`: a JSON integer from 0 to 4. Booleans and floats are not
+  integers.
+- Each entry also has `size`, a JSON integer from 1 to 1024, and `indexBytes`,
+  a JSON integer from 1 to 16. Booleans and floats are not integers.
 
 ## Repair rules
 
 1. If the root is not a JSON object, the report has `status` 3, `log`
    `["schema=invalid"]`, `errors` `["invalid-root"]`, zero entry and digest
-   totals, zero `entries.bytes`, an empty `byError` map, and the checksum
+   totals, zero `entries.bytes`, `entries.indexBytes`, and
+   `entries.digestSlots`, an empty `byError` map, and the checksum
    computed by the formula below. No other error identifiers are added in
    this case.
 2. Otherwise repair the object as follows.
@@ -66,29 +75,40 @@ output file's parent directory is writable.
      4. `bad-digests`: `digests` is missing, is not an object, is empty, or
         contains a key or value that is not valid as defined above.
      5. `bad-size`: `size` is missing or is not an integer in `[1, 1024]`.
-     6. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
+     6. `bad-indexBytes`: `indexBytes` is missing or is not an integer in
+        `[1, 16]`.
+     7. `segment-URI-prefix`: the URI base followed by `/` is a prefix of at
         least one retained string segment.
      Keep entries that pass these checks unchanged as candidates.
      - From the candidates, choose a maximum-size set whose total `size` does
-       not exceed `byteLimit`, and in which no two URI bases are equal or have
-       one base followed by `/` as a prefix of the other. Each base may
-       contribute at most one entry.
-     - Compare selections by entry count first, then by smaller total size.
-       For the remaining ties, split bases on `/` into trie components; empty
+       not exceed `byteLimit`, whose total `indexBytes` does not exceed
+       `indexLimit`, whose total number of digest algorithms does not exceed
+       `digestLimit`, and in which no two URI bases are equal or have one base
+       followed by `/` as a prefix of the other. Each base may contribute at
+       most one entry. An entry consumes `len(entry["digests"])` digest slots.
+     - Compare selections by entry count first, then by smaller total `size`,
+       then by smaller total `indexBytes`, then by fewer total digest slots.
+       For remaining ties, split bases on `/` into trie components; empty
        components are significant. At each trie node, consider child
-       subtrees in lexicographic component order. Build each exact-size table
-       by combining existing states in ascending used-size order in the outer
-       loop and child states in ascending used-size order in the inner loop,
-       retaining the first state on an exact tie. Then compare selecting one candidate at the
-       current node with the child-subtree choices; if count and size are equal,
-       prefer the current node. At an exact-base duplicate, select the candidate
-       with the smallest size, then the smallest original index. These rules
+       subtrees in lexicographic component order. Build each exact-resource
+       table by combining existing states in ascending
+       `(used-size, used-indexBytes, used-digestSlots)` order in the outer loop
+       and child states in ascending tuple order in the inner loop, retaining
+       the first state on an exact tie. Then compare selecting one candidate
+       at the current node with the child-subtree choices; if count and all
+       three resource totals are equal, prefer the current node. At an
+       exact-base duplicate, consider every candidate; an exact tie on all
+       three resource totals prefers the smallest original index. These rules
        define the unique selection. Drop every other candidate with reason
        `entry-not-selected`.
-       The capacity is bounded at 1024; evaluating every subset is not
-       practical at the stated entry limit.
+       The capacities are bounded at 1024, 16, and 4; evaluating every subset
+       is not practical at the stated entry limit.
      - If `byteLimit` is missing or invalid, add `invalid-byteLimit` and use
        zero for selection.
+     - If `indexLimit` is missing or invalid, add `invalid-indexLimit` and use
+       zero for selection.
+     - If `digestLimit` is missing or invalid, add `invalid-digestLimit` and
+       use zero for selection.
      Add `no-entries` whenever the repaired entry array is empty.
 3. `errors` is the sorted, duplicate-free array of every error identifier
    collected above, including the per-entry drop reasons.
@@ -109,6 +129,10 @@ Write one JSON object with exactly these keys:
     string.
   - `bytes`: the sum of `size` for kept entries, as a canonical unsigned
     decimal string.
+  - `indexBytes`: the sum of `indexBytes` for kept entries, as a canonical
+    unsigned decimal string.
+  - `digestSlots`: the total number of digest algorithms across kept entries,
+    as a canonical unsigned decimal string.
   - `byError`: an object mapping each drop reason that occurred to the number
     of dropped entries with that reason, as canonical unsigned decimal
     strings. Omit reasons with a zero count. Structural errors are not

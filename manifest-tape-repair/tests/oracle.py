@@ -43,6 +43,18 @@ class Checker:
         else:
             self.byte_limit = 0
             self.note("invalid-byteLimit")
+        index_limit = self.document.get("indexLimit")
+        if _int(index_limit) and 0 <= index_limit <= 16:
+            self.index_limit = index_limit
+        else:
+            self.index_limit = 0
+            self.note("invalid-indexLimit")
+        digest_limit = self.document.get("digestLimit")
+        if _int(digest_limit) and 0 <= digest_limit <= 4:
+            self.digest_limit = digest_limit
+        else:
+            self.digest_limit = 0
+            self.note("invalid-digestLimit")
         entries = self.check_entries_container()
         segments = self.check_segments_container()
         kept = self.filter_entries(entries, segments)
@@ -107,6 +119,9 @@ class Checker:
         size = entry.get("size")
         if not _int(size) or not 1 <= size <= 1024:
             return "bad-size"
+        index_bytes = entry.get("indexBytes")
+        if not _int(index_bytes) or not 1 <= index_bytes <= 16:
+            return "bad-indexBytes"
         marker = base + "/"
         if marker in segment_prefixes:
             return "segment-URI-prefix"
@@ -124,7 +139,13 @@ class Checker:
             problem = self.entry_problem(entry, segment_prefixes)
             if problem is None:
                 candidates.append(
-                    (index, entry["uri"].rstrip("/"), entry["size"])
+                    (
+                        index,
+                        entry["uri"].rstrip("/"),
+                        entry["size"],
+                        entry["indexBytes"],
+                        len(entry["digests"]),
+                    )
                 )
             else:
                 dropped[index] = problem
@@ -132,48 +153,78 @@ class Checker:
                 self.dropped[problem] = self.dropped.get(problem, 0) + 1
 
         root = {}
-        for index, base, size in candidates:
+        for index, base, size, index_bytes, digest_slots in candidates:
             node = root
             for component in base.split("/"):
                 node = node.setdefault(component, {})
-            current = node.get(None)
-            if current is None or (size, index) < current:
-                node[None] = (size, index)
+            choices = node.setdefault(None, {})
+            key = (size, index_bytes, digest_slots)
+            current = choices.get(key)
+            if current is None or index < current:
+                choices[key] = index
 
         def choose(node):
-            table = {0: (0, None)}
+            table = {(0, 0, 0): (0, None)}
             for component in sorted(key for key in node if key is not None):
                 child_table = choose(node[component])
                 combined = {}
                 table_states = sorted(table)
                 child_states = sorted(child_table)
-                for used in table_states:
-                    count, plan = table[used]
-                    for child_used in child_states:
-                        total = used + child_used
-                        if total > self.byte_limit:
+                for used_size, used_index_bytes, used_digest_slots in table_states:
+                    count, plan = table[
+                        (used_size, used_index_bytes, used_digest_slots)
+                    ]
+                    for child_size, child_index_bytes, child_digest_slots in child_states:
+                        total_size = used_size + child_size
+                        total_index_bytes = used_index_bytes + child_index_bytes
+                        total_digest_slots = used_digest_slots + child_digest_slots
+                        if (
+                            total_size > self.byte_limit
+                            or total_index_bytes > self.index_limit
+                            or total_digest_slots > self.digest_limit
+                        ):
                             continue
-                        child_count, child_plan = child_table[child_used]
+                        child_count, child_plan = child_table[
+                            (child_size, child_index_bytes, child_digest_slots)
+                        ]
                         combined_count = count + child_count
-                        previous = combined.get(total)
+                        resource = (
+                            total_size,
+                            total_index_bytes,
+                            total_digest_slots,
+                        )
+                        previous = combined.get(resource)
                         if previous is None or combined_count > previous[0]:
-                            combined[total] = (
+                            combined[resource] = (
                                 combined_count,
                                 ("merge", plan, child_plan),
                             )
                 table = combined
 
-            candidate = node.get(None)
-            if candidate is not None:
-                size, index = candidate
-                if size <= self.byte_limit:
-                    previous = table.get(size)
+            for (size, index_bytes, digest_slots), index in node.get(None, {}).items():
+                if (
+                    size <= self.byte_limit
+                    and index_bytes <= self.index_limit
+                    and digest_slots <= self.digest_limit
+                ):
+                    previous = table.get((size, index_bytes, digest_slots))
                     if previous is None or previous[0] <= 1:
-                        table[size] = (1, ("entry", index))
+                        table[(size, index_bytes, digest_slots)] = (
+                            1,
+                            ("entry", index),
+                        )
             return table
 
         table = choose(root)
-        used = min(table, key=lambda size: (-table[size][0], size))
+        used = min(
+            table,
+            key=lambda resource: (
+                -table[resource][0],
+                resource[0],
+                resource[1],
+                resource[2],
+            ),
+        )
         kept_indices = set()
         plans = [table[used][1]]
         while plans:
@@ -184,7 +235,7 @@ class Checker:
                 kept_indices.add(plan[1])
             else:
                 plans.extend(plan[1:])
-        for index, _, _ in candidates:
+        for index, _, _, _, _ in candidates:
             if index not in kept_indices:
                 dropped[index] = "entry-not-selected"
                 self.note("entry-not-selected")
@@ -194,7 +245,9 @@ class Checker:
         for index in sorted(dropped):
             if index < 40000:
                 self.log.append(f"entry-{index}")
-        self.selected_bytes = used
+        self.selected_bytes = used[0]
+        self.selected_index_bytes = used[1]
+        self.selected_digest_slots = used[2]
         return [entries[index] for index in sorted(kept_indices)]
 
 
@@ -210,7 +263,13 @@ def report(document):
             "status": 3,
             "log": ["schema=invalid"],
             "errors": ["invalid-root"],
-            "entries": {"total": "0", "bytes": "0", "byError": {}},
+            "entries": {
+                "total": "0",
+                "bytes": "0",
+                "indexBytes": "0",
+                "digestSlots": "0",
+                "byError": {},
+            },
             "digests": {"total": "0", "byAlgorithm": {}},
             "checksum": _canonical(len("invalid-root") * 1009),
         }
@@ -229,6 +288,8 @@ def report(document):
         "entries": {
             "total": _canonical(len(kept)),
             "bytes": _canonical(checker.selected_bytes),
+            "indexBytes": _canonical(checker.selected_index_bytes),
+            "digestSlots": _canonical(checker.selected_digest_slots),
             "byError": {k: _canonical(v) for k, v in checker.dropped.items()},
         },
         "digests": {

@@ -11,6 +11,8 @@
     "entries": {
       "byError": {},
       "bytes": "3",
+      "digestSlots": "3",
+      "indexBytes": "3",
       "total": "2"
     },
     "errors": [],

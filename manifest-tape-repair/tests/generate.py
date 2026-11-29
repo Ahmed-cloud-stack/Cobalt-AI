@@ -35,7 +35,10 @@ def exact_checks():
         "status": 0,
         "log": ["schema=3"],
         "errors": [],
-        "entries": {"total": "1", "bytes": "1", "byError": {}},
+        "entries": {
+            "total": "1", "bytes": "1", "indexBytes": "1",
+            "digestSlots": "1", "byError": {},
+        },
         "digests": {"total": "1", "byAlgorithm": {"sha256": "1"}},
         "checksum": "1",
     }
@@ -44,7 +47,10 @@ def exact_checks():
         "status": 3,
         "log": ["schema=invalid"],
         "errors": ["bad-schema"],
-        "entries": {"total": "1", "bytes": "1", "byError": {}},
+        "entries": {
+            "total": "1", "bytes": "1", "indexBytes": "1",
+            "digestSlots": "1", "byError": {},
+        },
         "digests": {"total": "1", "byAlgorithm": {"sha256": "1"}},
         "checksum": str(10 * 1009 + 1),
     }
@@ -53,7 +59,10 @@ def exact_checks():
         "status": 3,
         "log": ["schema=invalid"],
         "errors": ["invalid-root"],
-        "entries": {"total": "0", "bytes": "0", "byError": {}},
+        "entries": {
+            "total": "0", "bytes": "0", "indexBytes": "0",
+            "digestSlots": "0", "byError": {},
+        },
         "digests": {"total": "0", "byAlgorithm": {}},
         "checksum": str(len("invalid-root") * 1009),
     }
@@ -63,7 +72,8 @@ def exact_checks():
         "log": ["schema=4", "entry-0"],
         "errors": ["no-entries", "segment-URI-prefix"],
         "entries": {
-            "total": "0", "bytes": "0",
+            "total": "0", "bytes": "0", "indexBytes": "0",
+            "digestSlots": "0",
             "byError": {"segment-URI-prefix": "1"},
         },
         "digests": {"total": "0", "byAlgorithm": {}},
@@ -75,7 +85,8 @@ def exact_checks():
         "log": ["schema=4", "entry-0"],
         "errors": ["bad-digests", "no-entries"],
         "entries": {
-            "total": "0", "bytes": "0",
+            "total": "0", "bytes": "0", "indexBytes": "0",
+            "digestSlots": "0",
             "byError": {"bad-digests": "1"},
         },
         "digests": {"total": "0", "byAlgorithm": {}},
@@ -95,14 +106,17 @@ def invariant_checks(reports):
     assert log_case["entries"]["byError"] == {"bad-entry-URI": "40002"}
     assert log_case["entries"]["total"] == "0"
     assert log_case["entries"]["bytes"] == "0"
+    assert log_case["entries"]["indexBytes"] == "0"
     assert log_case["digests"] == {"total": "0", "byAlgorithm": {}}
 
     stress = reports["stress-16000"]
     dropped = 16
-    kept = 1024
+    kept = 4
     total = kept
     assert stress["entries"]["total"] == str(kept)
     assert stress["entries"]["bytes"] == str(kept)
+    assert stress["entries"]["indexBytes"] == str(kept)
+    assert stress["entries"]["digestSlots"] == str(kept)
     assert stress["entries"]["byError"] == {
         "entry-not-selected": str(16000 - dropped - kept),
         "segment-URI-prefix": str(dropped),
@@ -128,11 +142,13 @@ def invariant_checks(reports):
     assert arbitrary["checksum"] == str(int(huge_value) % (1 << 64))
 
     indexed = reports["prefix-index-stress"]
-    assert indexed["entries"]["total"] == "1024"
-    assert indexed["entries"]["bytes"] == "1024"
-    assert indexed["entries"]["byError"] == {"entry-not-selected": "48976"}
-    assert indexed["digests"]["total"] == "1024"
-    assert indexed["digests"]["byAlgorithm"] == {"sha256": "1024"}
+    assert indexed["entries"]["total"] == "4"
+    assert indexed["entries"]["bytes"] == "4"
+    assert indexed["entries"]["indexBytes"] == "4"
+    assert indexed["entries"]["digestSlots"] == "4"
+    assert indexed["entries"]["byError"] == {"entry-not-selected": "49996"}
+    assert indexed["digests"]["total"] == "4"
+    assert indexed["digests"]["byAlgorithm"] == {"sha256": "4"}
 
     descendants = reports["prefix-select-descendants"]
     assert descendants["entries"]["total"] == "3"
@@ -153,6 +169,8 @@ def invariant_checks(reports):
     duplicate_size = reports["prefix-duplicate-size"]
     assert duplicate_size["entries"]["total"] == "1"
     assert duplicate_size["entries"]["bytes"] == "1"
+    assert duplicate_size["entries"]["indexBytes"] == "1"
+    assert duplicate_size["entries"]["digestSlots"] == "1"
     assert duplicate_size["digests"]["total"] == "22"
 
     min_bytes = reports["budget-min-bytes"]
@@ -185,16 +203,47 @@ def invariant_checks(reports):
     assert nested["entries"]["byError"] == {"entry-not-selected": "2"}
 
     prefix_stress = reports["prefix-selection-stress"]
-    assert prefix_stress["entries"]["total"] == "1024"
-    assert prefix_stress["entries"]["bytes"] == "1024"
-    assert prefix_stress["entries"]["byError"] == {
-        "entry-not-selected": "46976",
-    }
+    assert prefix_stress["entries"]["total"] == "4"
+    assert prefix_stress["entries"]["bytes"] == "4"
+    assert prefix_stress["entries"]["indexBytes"] == "4"
+    assert prefix_stress["entries"]["digestSlots"] == "4"
+    assert prefix_stress["entries"]["byError"] == {"entry-not-selected": "47996"}
 
     dense = reports["budget-dp-stress"]
-    assert dense["entries"]["total"] == "290"
-    assert dense["entries"]["bytes"] == "1022"
-    assert dense["entries"]["byError"] == {"entry-not-selected": "48910"}
+    assert dense["entries"]["total"] == "4"
+    assert dense["entries"]["bytes"] == "52"
+    assert dense["entries"]["indexBytes"] == "16"
+    assert dense["entries"]["digestSlots"] == "4"
+    assert dense["entries"]["byError"] == {"entry-not-selected": "6146"}
+
+    two_resource = reports["two-resource-choice"]
+    assert two_resource["entries"]["total"] == "2"
+    assert two_resource["entries"]["bytes"] == "5"
+    assert two_resource["entries"]["indexBytes"] == "3"
+
+    duplicate_alternatives = reports["duplicate-base-resource-alternatives"]
+    assert duplicate_alternatives["entries"]["total"] == "2"
+    assert duplicate_alternatives["entries"]["bytes"] == "5"
+    assert duplicate_alternatives["entries"]["indexBytes"] == "2"
+    assert duplicate_alternatives["digests"]["total"] == "55"
+
+    tie_index = reports["tie-smaller-indexBytes"]
+    assert tie_index["entries"]["total"] == "2"
+    assert tie_index["entries"]["bytes"] == "4"
+    assert tie_index["entries"]["indexBytes"] == "2"
+    assert tie_index["entries"]["digestSlots"] == "2"
+
+    digest_choice = reports["digest-slot-selection"]
+    assert digest_choice["entries"]["total"] == "3"
+    assert digest_choice["entries"]["digestSlots"] == "3"
+    assert digest_choice["digests"]["total"] == "12"
+
+    tie_digest = reports["tie-fewer-digest-slots"]
+    assert tie_digest["entries"]["total"] == "2"
+    assert tie_digest["entries"]["bytes"] == "4"
+    assert tie_digest["entries"]["indexBytes"] == "2"
+    assert tie_digest["entries"]["digestSlots"] == "2"
+    assert tie_digest["digests"]["total"] == "7"
 
     schema = reports["invalid-schema-keeps-entries"]
     assert schema["status"] == 3
@@ -226,6 +275,8 @@ def run():
     assert sample["status"] == 0
     assert sample["entries"]["total"] == "2"
     assert sample["entries"]["bytes"] == "3"
+    assert sample["entries"]["indexBytes"] == "3"
+    assert sample["entries"]["digestSlots"] == "3"
     assert sample["digests"]["total"] == "7777777766"
 
     digests = {label: fingerprint(report) for label, report in reports.items()}

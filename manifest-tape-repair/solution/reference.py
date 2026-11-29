@@ -55,6 +55,9 @@ def drop_reason(entry, segments):
     size = entry.get("size")
     if not is_json_integer(size) or not 1 <= size <= 1024:
         return "bad-size"
+    index_bytes = entry.get("indexBytes")
+    if not is_json_integer(index_bytes) or not 1 <= index_bytes <= 16:
+        return "bad-indexBytes"
     prefix = base + "/"
     position = bisect.bisect_left(segments, prefix)
     if position < len(segments) and segments[position].startswith(prefix):
@@ -62,10 +65,10 @@ def drop_reason(entry, segments):
     return None
 
 
-def select_candidates(candidates, byte_limit):
+def select_candidates(candidates, byte_limit, index_limit, digest_limit):
     children = [{}]
-    best_entry = [None]
-    for index, base, size in candidates:
+    node_candidates = [[]]
+    for index, base, size, index_bytes, digest_slots in candidates:
         node = 0
         for component in base.split("/"):
             child = children[node].get(component)
@@ -73,11 +76,9 @@ def select_candidates(candidates, byte_limit):
                 child = len(children)
                 children[node][component] = child
                 children.append({})
-                best_entry.append(None)
+                node_candidates.append([])
             node = child
-        candidate = (size, index)
-        if best_entry[node] is None or candidate < best_entry[node]:
-            best_entry[node] = candidate
+        node_candidates[node].append((size, index_bytes, digest_slots, index))
 
     plan_kind = bytearray([0])
     plan_left = array("I", [0])
@@ -91,41 +92,75 @@ def select_candidates(candidates, byte_limit):
             stack.extend((child, False) for child in children[node].values())
             continue
 
-        table = {0: (0, 0)}
+        table = {(0, 0, 0): (0, 0)}
         for component in sorted(children[node]):
             child_table = tables[children[node][component]]
             combined = {}
             table_states = sorted(table)
             child_states = sorted(child_table)
-            for used in table_states:
-                count, plan = table[used]
-                for child_used in child_states:
-                    total = used + child_used
-                    if total > byte_limit:
+            for used_size, used_index_bytes, used_digest_slots in table_states:
+                count, plan = table[
+                    (used_size, used_index_bytes, used_digest_slots)
+                ]
+                for child_size, child_index_bytes, child_digest_slots in child_states:
+                    total_size = used_size + child_size
+                    total_index_bytes = used_index_bytes + child_index_bytes
+                    total_digest_slots = used_digest_slots + child_digest_slots
+                    if (
+                        total_size > byte_limit
+                        or total_index_bytes > index_limit
+                        or total_digest_slots > digest_limit
+                    ):
                         continue
-                    child_count, child_plan = child_table[child_used]
+                    child_count, child_plan = child_table[
+                        (child_size, child_index_bytes, child_digest_slots)
+                    ]
                     combined_count = count + child_count
-                    previous = combined.get(total)
+                    key = (
+                        total_size,
+                        total_index_bytes,
+                        total_digest_slots,
+                    )
+                    previous = combined.get(key)
                     if previous is None or combined_count > previous[0]:
                         plan_kind.append(2)
                         plan_left.append(plan)
                         plan_right.append(child_plan)
-                        combined[total] = (combined_count, len(plan_kind) - 1)
+                        combined[key] = (combined_count, len(plan_kind) - 1)
             table = combined
 
-        candidate = best_entry[node]
-        if candidate is not None:
-            size, index = candidate
-            if size <= byte_limit:
-                previous = table.get(size)
-                if previous is None or previous[0] <= 1:
-                    plan_kind.append(1)
-                    plan_left.append(index)
-                    plan_right.append(0)
-                    table[size] = (1, len(plan_kind) - 1)
+        options = {}
+        for size, index_bytes, digest_slots, index in node_candidates[node]:
+            key = (size, index_bytes, digest_slots)
+            if (
+                size <= byte_limit
+                and index_bytes <= index_limit
+                and digest_slots <= digest_limit
+            ):
+                previous = options.get(key)
+                if previous is None or index < previous:
+                    options[key] = index
+        for (size, index_bytes, digest_slots), index in options.items():
+            previous = table.get((size, index_bytes, digest_slots))
+            if previous is None or previous[0] <= 1:
+                plan_kind.append(1)
+                plan_left.append(index)
+                plan_right.append(0)
+                table[(size, index_bytes, digest_slots)] = (
+                    1,
+                    len(plan_kind) - 1,
+                )
         tables[node] = table
 
-    used = min(tables[0], key=lambda size: (-tables[0][size][0], size))
+    used = min(
+        tables[0],
+        key=lambda resource: (
+            -tables[0][resource][0],
+            resource[0],
+            resource[1],
+            resource[2],
+        ),
+    )
     selected = set()
     plan_stack = [tables[0][used][1]]
     while plan_stack:
@@ -136,7 +171,7 @@ def select_candidates(candidates, byte_limit):
             selected.add(plan_left[plan_id])
         else:
             plan_stack.extend((plan_left[plan_id], plan_right[plan_id]))
-    return selected, used
+    return selected, used[0], used[1], used[2]
 
 
 def empty_report(errors, checksum):
@@ -145,7 +180,13 @@ def empty_report(errors, checksum):
         "status": 3,
         "log": ["schema=invalid"],
         "errors": errors,
-        "entries": {"total": "0", "bytes": "0", "byError": {}},
+        "entries": {
+            "total": "0",
+            "bytes": "0",
+            "indexBytes": "0",
+            "digestSlots": "0",
+            "byError": {},
+        },
         "digests": {"total": "0", "byAlgorithm": {}},
         "checksum": canonical(checksum),
     }
@@ -201,17 +242,44 @@ def build_report(document):
         byte_limit = 0
         errors.add("invalid-byteLimit")
 
+    raw_index_limit = document.get("indexLimit")
+    if is_json_integer(raw_index_limit) and 0 <= raw_index_limit <= 16:
+        index_limit = raw_index_limit
+    else:
+        index_limit = 0
+        errors.add("invalid-indexLimit")
+
+    raw_digest_limit = document.get("digestLimit")
+    if is_json_integer(raw_digest_limit) and 0 <= raw_digest_limit <= 4:
+        digest_limit = raw_digest_limit
+    else:
+        digest_limit = 0
+        errors.add("invalid-digestLimit")
+
     candidates = []
     dropped = {}
     for index, entry in enumerate(entries):
         reason = drop_reason(entry, segments)
         if reason is None:
-            candidates.append((index, entry["uri"].rstrip("/"), entry["size"]))
+            candidates.append((
+                index,
+                entry["uri"].rstrip("/"),
+                entry["size"],
+                entry["indexBytes"],
+                len(entry["digests"]),
+            ))
         else:
             dropped[index] = reason
 
-    selected, selected_bytes = select_candidates(candidates, byte_limit)
-    for index, _, _ in candidates:
+    (
+        selected,
+        selected_bytes,
+        selected_index_bytes,
+        selected_digest_slots,
+    ) = select_candidates(
+        candidates, byte_limit, index_limit, digest_limit
+    )
+    for index, _, _, _, _ in candidates:
         if index not in selected:
             dropped[index] = "entry-not-selected"
 
@@ -244,6 +312,8 @@ def build_report(document):
         "entries": {
             "total": canonical(len(kept)),
             "bytes": canonical(selected_bytes),
+            "indexBytes": canonical(selected_index_bytes),
+            "digestSlots": canonical(selected_digest_slots),
             "byError": {key: canonical(value) for key, value in by_error.items()},
         },
         "digests": {
