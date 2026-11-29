@@ -148,11 +148,15 @@ are ignored.
        For remaining ties, split bases on `/` into trie components; empty
        components are significant. At each trie node, consider child
        subtrees in lexicographic component order. Build each exact-resource
-       table by combining existing states in ascending
-       `(used-size, per-entry-indexBytes, used-digestSlots, group-mask,
-       digest-residue)` order in the outer loop and child states in ascending
-       tuple order in the inner loop, retaining the first state on an exact
-       tie. When `digestResidue` is present, states carry the sum of selected
+       table by combining existing states in ascending tuple order in the
+       outer loop and child states in ascending tuple order in the inner
+       loop, retaining the first state on an exact tie. A state is the tuple
+       `(used-size, used-indexBytes, used-digestSlots, group-mask,
+       digest-residue, rank, size-residue)`, compared in ascending component
+       order (so `rank` and `size-residue` participate in the sort after
+       `digest-residue`). The `rank` and `size-residue` components are held at
+       zero when `rankLimit`/`sizeResidue` are absent. When `digestResidue` is
+       present, states carry the sum of selected
        digest values modulo 31. When `sizeResidue` is present, states also
        carry the sum of selected `size` modulo 13. When `rankLimit` is present,
        states carry the sum of selected `rank`. When a candidate has an
