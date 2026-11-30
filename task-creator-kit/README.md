@@ -17,4 +17,6 @@ Start with [the playbook](docs/Hard_Task_Creation_Playbook.pdf), then read [HAND
 9. Treat local 0/5 as readiness for matched portal calibration, not proof of hardness.
 10. Structurally harden, version, freeze, and repeat until the target rate is reached.
 
+For non-portal models, first qualify each model/runner against known portal-easy sentinels and hard anchors. See [portal-proxy calibration](docs/PORTAL_PROXY_CALIBRATION.md) and run `scripts/proxy-calibrator.py`. Unqualified models cannot provide hardness evidence.
+
 The kit deliberately contains no task solution.

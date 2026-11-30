@@ -1,0 +1,1 @@
+{"adapters":[{"id":"nvidia-terminal","command":["YOUR_RUNNER","--workspace","{workspace}","--prompt-file","{prompt_file}"],"attempts":10},{"id":"cursor-agent","command":["YOUR_CURSOR_COMMAND","{workspace}","{prompt_file}"],"attempts":10}]}

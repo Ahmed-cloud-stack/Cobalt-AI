@@ -1,0 +1,1 @@
+{"proxy":"adapter-id","task":"task-name","group":"easy|hard|candidate","mode":"ordinary|team|red_team","passed":false,"checks_passed":0,"checks_total":0,"genuine":true,"failure_families":[],"patch_fingerprint":"normalized-diff-sha256","red_team_bug_recall":null,"public_package_sha256":"","runner_profile":"terminal_agent","model_fingerprint":{}}

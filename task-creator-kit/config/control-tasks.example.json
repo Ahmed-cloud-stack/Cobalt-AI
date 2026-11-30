@@ -1,0 +1,1 @@
+{"easy_sentinels":[{"task":"exact-absorbing-dag-audit","portal_solve_rate":0.86},{"task":"REPLACE_EASY_2","portal_solve_rate":1.0},{"task":"REPLACE_EASY_3","portal_solve_rate":1.0}],"hard_anchors":[{"task":"exact-coating-map","portal_solve_rate":0.0},{"task":"shutter-recorder-likelihood","portal_solve_rate":0.0},{"task":"compressed-recorder-search","portal_solve_rate":0.0}]}
