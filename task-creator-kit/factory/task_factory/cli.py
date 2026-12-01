@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+import argparse,datetime,json,os,shlex,sqlite3,subprocess,sys,time,uuid
+from pathlib import Path
+
+SCHEMA="""
+create table if not exists batches(id text primary key,domain text,state text,created text,config text);
+create table if not exists candidates(id text primary key,batch_id text,number integer,state text,version integer,root text);
+create table if not exists jobs(id text primary key,candidate_id text,role text,state text,depends text,adapter text,workspace text,prompt text,result text,started text,finished text,error text);
+create table if not exists adapters(id text primary key,command_json text,timeout integer);
+create table if not exists events(id integer primary key autoincrement,created text,kind text,entity text,data text);
+"""
+ROLES=["designer","design_reviewer","spec_author","reference_author","verifier_author","integrator","controls","mutation_reviewer","blind_calibrator","failure_reviewer","hardener","package_reviewer"]
+PROMPTS={
+"designer":"Generate one distinct hard Harbor repair-task design for domain {domain}. Follow the creator playbook. Write result.json with status, summary, design, and artifacts.",
+"design_reviewer":"Review design.json for structural difficulty and portal-easy risk. Write result.json with status, accepted, reasons, and recommendations.",
+"spec_author":"Create a complete public specification and samples from the approved design. Do not implement hidden tests or solution. Write files under public/ and result.json.",
+"reference_author":"Using public/ only, build a correct optimized reference and substantial defective starter. Do not inspect verifier-private. Write reference-private/ and public/environment, plus result.json.",
+"verifier_author":"Using public specification only, build an independent oracle, verifier, mutations, and analytical stresses. Do not inspect reference-private. Write verifier-private/ and result.json.",
+"integrator":"Reconcile public schema between sealed reference and verifier artifacts without leaking solution into tests. Produce package-dev/ and result.json.",
+"controls":"Run package Oracle and NOP in the actual container, package checks, hashes, and resource measurements. Write result.json.",
+"mutation_reviewer":"Run every mutation and coverage gate. Write result.json with survivors and coverage gaps.",
+"blind_calibrator":"Prepare isolated public-only attempts, run configured solver profiles sequentially, grade, and write structured attempt records. Never expose solution/tests.",
+"failure_reviewer":"Classify every attempt as genuine or infrastructure/ambiguity; calculate convergence and failure families. Write result.json.",
+"hardener":"Using aggregate evidence, decide accept or propose one structural revision. Never create patch-specific tests. Write result.json with decision and intervention.",
+"package_reviewer":"Validate exact frozen package, README, Docker, artifacts, hashes, and publishing readiness. Write result.json."
+}
+def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def uid(prefix):return prefix+"_"+uuid.uuid4().hex[:12]
+class Factory:
+ def __init__(self,root):
+  self.root=Path(root).resolve();self.root.mkdir(parents=True,exist_ok=True);self.db=sqlite3.connect(self.root/"factory.db");self.db.row_factory=sqlite3.Row;self.db.executescript(SCHEMA);self.db.commit()
+ def event(self,k,e,d):self.db.execute("insert into events(created,kind,entity,data) values(?,?,?,?)",(now(),k,e,json.dumps(d)));self.db.commit()
+ def add_adapter(self,name,command,timeout):self.db.execute("insert or replace into adapters values(?,?,?)",(name,json.dumps(command),timeout));self.db.commit()
+ def create_batch(self,domain,count,adapter):
+  bid=uid("batch");self.db.execute("insert into batches values(?,?,?,?,?)",(bid,domain,"planned",now(),"{}"))
+  for n in range(1,count+1):
+   cid=uid("candidate");root=self.root/"runs"/bid/cid;root.mkdir(parents=True);self.db.execute("insert into candidates values(?,?,?,?,?,?)",(cid,bid,n,"planned",1,str(root)));prev=None
+   for role in ROLES:
+    jid=uid("job");ws=root/"jobs"/jid;prompt=ws/"prompt.md";deps=json.dumps([prev] if prev else []);self.db.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?)",(jid,cid,role,"pending",deps,adapter,str(ws),str(prompt),None,None,None,None));prev=jid
+  self.db.execute("update batches set state='ready' where id=?",(bid,));self.db.commit();self.event("batch_created",bid,{"domain":domain,"count":count});return bid
+ def ready_jobs(self,batch):
+  rows=self.db.execute("select j.*,c.batch_id,c.root,b.domain from jobs j join candidates c on c.id=j.candidate_id join batches b on b.id=c.batch_id where c.batch_id=? and j.state='pending' order by c.number,j.rowid",(batch,)).fetchall();done={r[0] for r in self.db.execute("select id from jobs where state='completed'")};return[r for r in rows if all(x in done for x in json.loads(r["depends"]))]
+ def prepare(self,j):
+  ws=Path(j["workspace"]);ws.mkdir(parents=True,exist_ok=True);candidate=Path(j["root"]);public=candidate/"public";public.mkdir(exist_ok=True)
+  # Copy only sanctioned predecessor summaries; private lanes remain separate.
+  context=[]
+  for dep in json.loads(j["depends"]):
+   row=self.db.execute("select role,result from jobs where id=?",(dep,)).fetchone()
+   if row and row["result"]:context.append({"role":row["role"],"result":json.loads(row["result"])})
+  text=PROMPTS[j["role"]].format(domain=j["domain"])+"\n\nAuthorized predecessor summaries:\n"+json.dumps(context,indent=2)+"\nCandidate root: "+str(candidate)+"\n"
+  Path(j["prompt"]).write_text(text)
+ def run_job(self,j):
+  a=self.db.execute("select * from adapters where id=?",(j["adapter"],)).fetchone()
+  if not a:raise RuntimeError("missing adapter "+j["adapter"])
+  self.prepare(j);ws=Path(j["workspace"]);result_file=ws/"result.json";values={"workspace":str(ws),"prompt_file":j["prompt"],"result_file":str(result_file),"candidate_root":j["root"]};cmd=[x.format(**values) for x in json.loads(a["command_json"])]
+  self.db.execute("update jobs set state='running',started=? where id=?",(now(),j["id"]));self.db.commit();self.event("job_started",j["id"],{"role":j["role"],"command":cmd})
+  try:
+   r=subprocess.run(cmd,cwd=ws,timeout=a["timeout"],capture_output=True,text=True);(ws/"stdout.log").write_text(r.stdout);(ws/"stderr.log").write_text(r.stderr)
+   if r.returncode:raise RuntimeError(f"adapter exit {r.returncode}")
+   result=json.loads(result_file.read_text()) if result_file.exists() else {"status":"completed","summary":"adapter completed without result.json"}
+   self.db.execute("update jobs set state='completed',result=?,finished=? where id=?",(json.dumps(result),now(),j["id"]));self.db.commit();self.event("job_completed",j["id"],result)
+  except Exception as e:
+   self.db.execute("update jobs set state='failed',error=?,finished=? where id=?",(str(e),now(),j["id"]));self.db.commit();self.event("job_failed",j["id"],{"error":str(e)})
+ def run(self,batch,max_jobs):
+  ran=0
+  while ran<max_jobs:
+   ready=self.ready_jobs(batch)
+   if not ready:break
+   self.run_job(ready[0]);ran+=1
+  states=dict(self.db.execute("select j.state,count(*) from jobs j join candidates c on c.id=j.candidate_id where c.batch_id=? group by j.state",(batch,)).fetchall());return{"ran":ran,"states":states}
+ def status(self,batch):
+  b=self.db.execute("select * from batches where id=?",(batch,)).fetchone();rows=self.db.execute("select c.number,c.id,j.role,j.state,j.error from candidates c join jobs j on j.candidate_id=c.id where c.batch_id=? order by c.number,j.rowid",(batch,)).fetchall();return{"batch":dict(b) if b else None,"jobs":[dict(x) for x in rows]}
+def main():
+ p=argparse.ArgumentParser();p.add_argument("--root",default=".task-factory");s=p.add_subparsers(dest="cmd",required=True)
+ a=s.add_parser("adapter-add");a.add_argument("name");a.add_argument("--command",required=True);a.add_argument("--timeout",type=int,default=5400)
+ b=s.add_parser("create-batch");b.add_argument("--domain",required=True);b.add_argument("--count",type=int,default=4);b.add_argument("--adapter",required=True)
+ r=s.add_parser("run");r.add_argument("batch");r.add_argument("--max-jobs",type=int,default=100)
+ q=s.add_parser("status");q.add_argument("batch");x=p.parse_args();f=Factory(x.root)
+ if x.cmd=="adapter-add":f.add_adapter(x.name,shlex.split(x.command),x.timeout);print("adapter saved")
+ elif x.cmd=="create-batch":print(f.create_batch(x.domain,x.count,x.adapter))
+ elif x.cmd=="run":print(json.dumps(f.run(x.batch,x.max_jobs),indent=2))
+ else:print(json.dumps(f.status(x.batch),indent=2))
+if __name__=="__main__":main()
