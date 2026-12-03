@@ -23,7 +23,7 @@ the design history. SHA-256 checksums verify file contents.
 No third-party RTL or tests are bundled. External build dependencies are
 Icarus Verilog 11.0, a POSIX shell and standard utilities. The optional
 Docker workflow pulls Debian and installs Icarus Verilog through APT.
-No public release or prior private sharing outside this workspace was
-performed during preparation. The submitter should confirm any other
-sharing and provide ownership documentation or signed releases separately
-through secure intake if required.
+The package was prepared locally before release on the public GitHub
+branch `rtl-001-elastic-buffer` in Ahmed-cloud-stack/Cobalt-AI. No prior
+private sharing outside the workspace was performed during preparation.
+Supply any ownership documentation or signed releases through secure intake.

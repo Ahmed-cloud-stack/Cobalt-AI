@@ -23,8 +23,8 @@
   simultaneous pop and push. The fix is verified against the same scoreboard.
 - **Designs and supporting files** — RTL-001-B and RTL-001-A with CO-001.
   See MANIFEST.md for files, external dependencies, packaging, and sharing.
-- **Has it ever been public?** — No public sharing during preparation.
-  Confirm the answer before submitting.
+- **Has it ever been public?** — Yes. Public GitHub release on the
+  `rtl-001-elastic-buffer` branch of Ahmed-cloud-stack/Cobalt-AI.
 - **Testbench included?** — Yes, tests/tb.sv and tests/run.sh.
 
 ## Build and verify
