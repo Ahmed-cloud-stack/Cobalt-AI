@@ -1,0 +1,5 @@
+iverilog	11.0-1.1+b1
+Icarus Verilog version 11.0 (stable) ()
+FATAL: tests/tb.sv:52: simultaneous replacement: occupancy mismatch
+       Time: 36000 Scope: tb.cycle
+PASS: 7175 checked cycles across directed cases and 1024 traces
