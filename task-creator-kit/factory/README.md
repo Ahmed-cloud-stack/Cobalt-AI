@@ -1,37 +1,69 @@
-# CLI task factory core
+# Harbor Task-Creator Factory
 
-This is a local, frontend-free orchestration core. It provides SQLite state, resumable batches, fixed role pipelines, isolated job directories, command adapters, logs, events, and job dependency scheduling.
+A local web control room and resumable multi-agent orchestrator for producing and evaluating Harbor repair-task candidates. It runs batches through a fixed 20-stage pipeline, records every job and event in SQLite, and supports any command-line agent plus an included OpenAI-compatible worker.
 
-## Install
+This is a factory controller, not a promise that proxy-model calibration perfectly predicts portal results. Oracle, NOP, mutation, ambiguity review, and genuine-failure review remain mandatory gates. A `0/5` proxy result is evidence—not a guarantee—against different frontier models.
+
+## Quick start on Ubuntu
+
+Install Docker with Compose, clone the repository, then from this directory:
 
 ```bash
-cd task-creator-kit/factory
-python3 -m pip install -e .
+cp .env.example .env
+# Edit .env and set a newly rotated TASK_FACTORY_API_KEY.
+docker compose up --build -d
 ```
 
-## Connect Cursor or another command agent
+Open <http://localhost:8000>, choose a domain and candidate count, and click **Start batch**. State survives restarts in the `factory-data` volume.
 
-The command must accept workspace/prompt paths and ideally write `{result_file}`.
+Do not commit `.env`, paste credentials into prompts, or expose port 8000 publicly. The Compose file binds only to localhost. The Docker socket gives the factory high privilege on the local machine, so run only trusted factory code.
+
+## Included SenseNova profiles
+
+- `sensenova-flash` uses `sensenova-6.8-flash`
+- `sensenova-flash-lite` uses `sensenova-6.8-flash-lite`
+
+Configuration is read only at runtime:
 
 ```bash
+export TASK_FACTORY_BASE_URL=https://token.sensenova.ai/v1
+export TASK_FACTORY_API_KEY='your-rotated-key'
+export TASK_FACTORY_MODEL=sensenova-6.8-flash
+```
+
+The API key is never stored in SQLite or emitted in adapter commands. Rotate any key previously posted in chat before use.
+
+## Twenty stages
+
+The controller creates two concepts, selects a design, writes the public specification, independently builds reference/starter/verifier/stress artifacts, integrates them, runs Oracle/NOP/mutation gates, freezes hashes, performs five sequential blind attempts, reviews genuine failures and hardening evidence, then packages an accepted candidate.
+
+Each job receives its own directory and only authorized predecessor summaries. The included worker confines file tools to that directory. For adversarial or untrusted models, run adapters inside an OS/container sandbox as well; application-level path checks are not a security boundary.
+
+## CLI and custom agents
+
+```bash
+python3 -m pip install -e .
 task-factory --root /workspace/factory-state adapter-add cursor \
   --command 'cursor-agent --workspace {workspace} --prompt-file {prompt_file}'
-```
 
-Never put API keys in the command or repository. Export them in the environment inherited by the factory process.
-
-## Create and run
-
-```bash
 BATCH=$(task-factory --root /workspace/factory-state create-batch \
-  --domain systems --count 4 --adapter cursor)
-
-task-factory --root /workspace/factory-state run "$BATCH" --max-jobs 10
+  --domain systems --count 20 --adapter cursor)
+task-factory --root /workspace/factory-state run "$BATCH" --max-jobs 400
 task-factory --root /workspace/factory-state status "$BATCH"
 ```
 
-Jobs are deliberately sequential in this first safe core. Performance grading should remain sequential. A later UI can call the same SQLite/controller layer.
+Supported command placeholders are `{workspace}`, `{prompt_file}`, `{result_file}`, and `{candidate_root}`. Agents should write JSON to `{result_file}`. A `status` of `failed`, `rejected`, or `blocked` stops that candidate.
 
-## Important boundary
+## Development checks
 
-The role pipeline provides orchestration and auditability, not automatic truth. Deterministic Oracle/NOP, mutation, freeze, proxy, and package scripts in the parent creator kit remain the gates. Configure qualified model runners before treating calibration as portal evidence.
+```bash
+python3 -m pytest -q
+node --check task_factory/static/app.js
+docker compose config
+```
+
+The service API is documented at <http://localhost:8000/docs>. Runtime files live under `TASK_FACTORY_ROOT` (default `/data` in Docker).
+
+## Current safety boundary
+
+The scheduler is deliberately sequential so timing measurements and blind attempts do not interfere. It is resumable across service restarts, but a process killed during a running job may require manual inspection of that job. Publishing to Git or an external portal should remain an explicit authenticated adapter action rather than silently using host credentials.

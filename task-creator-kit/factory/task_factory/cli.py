@@ -9,20 +9,28 @@ create table if not exists jobs(id text primary key,candidate_id text,role text,
 create table if not exists adapters(id text primary key,command_json text,timeout integer);
 create table if not exists events(id integer primary key autoincrement,created text,kind text,entity text,data text);
 """
-ROLES=["designer","design_reviewer","spec_author","reference_author","verifier_author","integrator","controls","mutation_reviewer","blind_calibrator","failure_reviewer","hardener","package_reviewer"]
+ROLES=["concept_designer_a","concept_designer_b","design_selector","spec_author","reference_author","starter_author","verifier_author","stress_author","integrator","oracle_gate","nop_gate","mutation_gate","freeze_gate","blind_solver_1","blind_solver_2","blind_solver_3","blind_solver_4","blind_solver_5","failure_review_hardening","package_publish"]
 PROMPTS={
-"designer":"Generate one distinct hard Harbor repair-task design for domain {domain}. Follow the creator playbook. Write result.json with status, summary, design, and artifacts.",
-"design_reviewer":"Review design.json for structural difficulty and portal-easy risk. Write result.json with status, accepted, reasons, and recommendations.",
+"concept_designer_a":"Generate a distinct hard Harbor repair-task design for domain {domain}. Combine independent semantic and scale failure families. Write result.json.",
+"concept_designer_b":"Independently generate a different hard Harbor repair-task design for domain {domain}. Avoid clones and one-trick traps. Write result.json.",
+"design_selector":"Compare both concepts for realism, structural difficulty, ambiguity, and portal-easy risk. Select or synthesize one. Write result.json.",
 "spec_author":"Create a complete public specification and samples from the approved design. Do not implement hidden tests or solution. Write files under public/ and result.json.",
-"reference_author":"Using public/ only, build a correct optimized reference and substantial defective starter. Do not inspect verifier-private. Write reference-private/ and public/environment, plus result.json.",
+"reference_author":"Using the public contract only, build a correct optimized reference in a sealed private lane. Write result.json.",
+"starter_author":"Build a realistic deployed starter with interacting defects and no bug markers. Do not weaken the public contract. Write result.json.",
 "verifier_author":"Using public specification only, build an independent oracle, verifier, mutations, and analytical stresses. Do not inspect reference-private. Write verifier-private/ and result.json.",
+"stress_author":"Independently design adversarial semantic, performance, memory, and serialization cases derived from the public contract. Write result.json.",
 "integrator":"Reconcile public schema between sealed reference and verifier artifacts without leaking solution into tests. Produce package-dev/ and result.json.",
-"controls":"Run package Oracle and NOP in the actual container, package checks, hashes, and resource measurements. Write result.json.",
-"mutation_reviewer":"Run every mutation and coverage gate. Write result.json with survivors and coverage gaps.",
-"blind_calibrator":"Prepare isolated public-only attempts, run configured solver profiles sequentially, grade, and write structured attempt records. Never expose solution/tests.",
-"failure_reviewer":"Classify every attempt as genuine or infrastructure/ambiguity; calculate convergence and failure families. Write result.json.",
-"hardener":"Using aggregate evidence, decide accept or propose one structural revision. Never create patch-specific tests. Write result.json with decision and intervention.",
-"package_reviewer":"Validate exact frozen package, README, Docker, artifacts, hashes, and publishing readiness. Write result.json."
+"oracle_gate":"Run the reference in the actual task container under declared resource limits. Require reward 1. Write result.json with evidence.",
+"nop_gate":"Run the untouched starter in the actual task container. Require reward 0 and meaningful failures. Write result.json.",
+"mutation_gate":"Run mutation, coverage, package-size, tmux, network, and instruction-consistency gates. Reject weak or hidden requirements. Write result.json.",
+"freeze_gate":"Freeze specification, starter, tests, solution, and expected artifacts with SHA-256 manifests before calibration. Write result.json.",
+"blind_solver_1":"Solve the frozen task from an isolated public-only workspace, then grade the attempt. Never access solution, tests, sibling attempts, or Git history. Write result.json.",
+"blind_solver_2":"Solve the frozen task independently from a fresh public-only workspace, then grade it. Write result.json.",
+"blind_solver_3":"Solve the frozen task independently from a fresh public-only workspace, then grade it. Write result.json.",
+"blind_solver_4":"Solve the frozen task independently from a fresh public-only workspace, then grade it. Write result.json.",
+"blind_solver_5":"Solve the frozen task independently from a fresh public-only workspace, then grade it. Write result.json.",
+"failure_review_hardening":"Classify all blind failures as genuine or infrastructure/ambiguity. Accept only at 0/5 or 1/5 genuine solves; otherwise propose structural multi-cluster hardening and a new frozen version. Write result.json.",
+"package_publish":"Validate the exact accepted frozen package, complete README, Docker build, hygiene, metrics, archive, and Git delivery metadata. Write result.json."
 }
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def uid(prefix):return prefix+"_"+uuid.uuid4().hex[:12]
@@ -47,7 +55,7 @@ class Factory:
   for dep in json.loads(j["depends"]):
    row=self.db.execute("select role,result from jobs where id=?",(dep,)).fetchone()
    if row and row["result"]:context.append({"role":row["role"],"result":json.loads(row["result"])})
-  text=PROMPTS[j["role"]].format(domain=j["domain"])+"\n\nAuthorized predecessor summaries:\n"+json.dumps(context,indent=2)+"\nCandidate root: "+str(candidate)+"\n"
+  text=PROMPTS[j["role"]].format(domain=j["domain"])+"\n\nAuthorized predecessor summaries:\n"+json.dumps(context,indent=2)+"\nAll accessible files in this job workspace are authorized inputs. Do not inspect paths outside it.\n"
   Path(j["prompt"]).write_text(text)
  def run_job(self,j):
   a=self.db.execute("select * from adapters where id=?",(j["adapter"],)).fetchone()
@@ -58,6 +66,7 @@ class Factory:
    r=subprocess.run(cmd,cwd=ws,timeout=a["timeout"],capture_output=True,text=True);(ws/"stdout.log").write_text(r.stdout);(ws/"stderr.log").write_text(r.stderr)
    if r.returncode:raise RuntimeError(f"adapter exit {r.returncode}")
    result=json.loads(result_file.read_text()) if result_file.exists() else {"status":"completed","summary":"adapter completed without result.json"}
+   if str(result.get("status","")).lower() in {"failed","rejected","blocked"}:raise RuntimeError("worker rejected gate: "+str(result.get("summary",result.get("status"))))
    self.db.execute("update jobs set state='completed',result=?,finished=? where id=?",(json.dumps(result),now(),j["id"]));self.db.commit();self.event("job_completed",j["id"],result)
   except Exception as e:
    self.db.execute("update jobs set state='failed',error=?,finished=? where id=?",(str(e),now(),j["id"]));self.db.commit();self.event("job_failed",j["id"],{"error":str(e)})

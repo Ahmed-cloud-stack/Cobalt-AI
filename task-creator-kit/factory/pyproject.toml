@@ -2,9 +2,10 @@
 name = "cobalt-task-factory"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.32,<1"]
 [project.scripts]
 task-factory = "task_factory.cli:main"
+task-factory-web = "task_factory.service:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

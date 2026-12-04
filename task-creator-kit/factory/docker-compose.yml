@@ -1,0 +1,17 @@
+services:
+  factory:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      TASK_FACTORY_ROOT: /data
+      TASK_FACTORY_BASE_URL: ${TASK_FACTORY_BASE_URL:-https://token.sensenova.ai/v1}
+      TASK_FACTORY_API_KEY: ${TASK_FACTORY_API_KEY:?Set TASK_FACTORY_API_KEY in the shell or .env}
+      TASK_FACTORY_MODEL: ${TASK_FACTORY_MODEL:-sensenova-6.8-flash}
+    volumes:
+      - factory-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${TASK_FACTORY_REPOSITORY:-/workspace/Cobalt-AI}:/repository
+volumes:
+  factory-data:
