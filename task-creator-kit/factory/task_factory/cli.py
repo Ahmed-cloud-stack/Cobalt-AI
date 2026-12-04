@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import argparse,datetime,json,os,shlex,sqlite3,subprocess,sys,time,uuid
+import argparse,datetime,json,os,shlex,shutil,sqlite3,subprocess,sys,time,uuid
 from pathlib import Path
 
 SCHEMA="""
@@ -10,6 +10,18 @@ create table if not exists adapters(id text primary key,command_json text,timeou
 create table if not exists events(id integer primary key autoincrement,created text,kind text,entity text,data text);
 """
 ROLES=["concept_designer_a","concept_designer_b","design_selector","spec_author","reference_author","starter_author","verifier_author","stress_author","integrator","oracle_gate","nop_gate","mutation_gate","freeze_gate","blind_solver_1","blind_solver_2","blind_solver_3","blind_solver_4","blind_solver_5","failure_review_hardening","package_publish"]
+DEPENDENCIES={
+ "concept_designer_a":[],"concept_designer_b":[],"design_selector":["concept_designer_a","concept_designer_b"],
+ "spec_author":["design_selector"],"reference_author":["spec_author"],"starter_author":["spec_author"],
+ "verifier_author":["spec_author"],"stress_author":["spec_author"],
+ "integrator":["spec_author","reference_author","starter_author","verifier_author","stress_author"],
+ "oracle_gate":["integrator"],"nop_gate":["integrator","oracle_gate"],
+ "mutation_gate":["integrator","oracle_gate","nop_gate"],"freeze_gate":["integrator","oracle_gate","nop_gate","mutation_gate"],
+ "blind_solver_1":["freeze_gate"],"blind_solver_2":["freeze_gate","blind_solver_1"],
+ "blind_solver_3":["freeze_gate","blind_solver_2"],"blind_solver_4":["freeze_gate","blind_solver_3"],
+ "blind_solver_5":["freeze_gate","blind_solver_4"],
+ "failure_review_hardening":["blind_solver_1","blind_solver_2","blind_solver_3","blind_solver_4","blind_solver_5"],
+ "package_publish":["freeze_gate","failure_review_hardening"]}
 PROMPTS={
 "concept_designer_a":"Generate a distinct hard Harbor repair-task design for domain {domain}. Combine independent semantic and scale failure families. Write result.json.",
 "concept_designer_b":"Independently generate a different hard Harbor repair-task design for domain {domain}. Avoid clones and one-trick traps. Write result.json.",
@@ -42,20 +54,25 @@ class Factory:
  def create_batch(self,domain,count,adapter):
   bid=uid("batch");self.db.execute("insert into batches values(?,?,?,?,?)",(bid,domain,"planned",now(),"{}"))
   for n in range(1,count+1):
-   cid=uid("candidate");root=self.root/"runs"/bid/cid;root.mkdir(parents=True);self.db.execute("insert into candidates values(?,?,?,?,?,?)",(cid,bid,n,"planned",1,str(root)));prev=None
+   cid=uid("candidate");root=self.root/"runs"/bid/cid;root.mkdir(parents=True);self.db.execute("insert into candidates values(?,?,?,?,?,?)",(cid,bid,n,"planned",1,str(root)));role_jobs={}
    for role in ROLES:
-    jid=uid("job");ws=root/"jobs"/jid;prompt=ws/"prompt.md";deps=json.dumps([prev] if prev else []);self.db.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?)",(jid,cid,role,"pending",deps,adapter,str(ws),str(prompt),None,None,None,None));prev=jid
+    jid=uid("job");ws=root/"jobs"/jid;prompt=ws/"prompt.md";deps=json.dumps([role_jobs[x] for x in DEPENDENCIES[role]]);self.db.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?)",(jid,cid,role,"pending",deps,adapter,str(ws),str(prompt),None,None,None,None));role_jobs[role]=jid
   self.db.execute("update batches set state='ready' where id=?",(bid,));self.db.commit();self.event("batch_created",bid,{"domain":domain,"count":count});return bid
  def ready_jobs(self,batch):
   rows=self.db.execute("select j.*,c.batch_id,c.root,b.domain from jobs j join candidates c on c.id=j.candidate_id join batches b on b.id=c.batch_id where c.batch_id=? and j.state='pending' order by c.number,j.rowid",(batch,)).fetchall();done={r[0] for r in self.db.execute("select id from jobs where state='completed'")};return[r for r in rows if all(x in done for x in json.loads(r["depends"]))]
  def prepare(self,j):
   ws=Path(j["workspace"]);ws.mkdir(parents=True,exist_ok=True);candidate=Path(j["root"]);public=candidate/"public";public.mkdir(exist_ok=True)
-  # Copy only sanctioned predecessor summaries; private lanes remain separate.
+  # Copy only direct, sanctioned predecessor outputs. Blind jobs receive only
+  # freeze_gate/output/public, never integrated private artifacts.
   context=[]
   for dep in json.loads(j["depends"]):
-   row=self.db.execute("select role,result from jobs where id=?",(dep,)).fetchone()
+   row=self.db.execute("select role,result,workspace from jobs where id=?",(dep,)).fetchone()
+   if j["role"].startswith("blind_solver_") and row and row["role"]!="freeze_gate":continue
    if row and row["result"]:context.append({"role":row["role"],"result":json.loads(row["result"])})
-  text=PROMPTS[j["role"]].format(domain=j["domain"])+"\n\nAuthorized predecessor summaries:\n"+json.dumps(context,indent=2)+"\nAll accessible files in this job workspace are authorized inputs. Do not inspect paths outside it.\n"
+   source=Path(row["workspace"])/"output" if row else None
+   if j["role"].startswith("blind_solver_") and row and row["role"]=="freeze_gate":source=source/"public"
+   if source and source.exists():shutil.copytree(source,ws/"input"/row["role"],dirs_exist_ok=True)
+  text=PROMPTS[j["role"]].format(domain=j["domain"])+"\n\nAuthorized predecessor summaries:\n"+json.dumps(context,indent=2)+"\nAuthorized artifacts are under input/. Put all new artifacts under output/ and write result.json. Do not inspect paths outside this workspace.\n"
   Path(j["prompt"]).write_text(text)
  def run_job(self,j):
   a=self.db.execute("select * from adapters where id=?",(j["adapter"],)).fetchone()
