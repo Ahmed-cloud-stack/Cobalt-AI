@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "purpose": "Five-minute candidate generation followed by optional calibration",
+  "required_placeholders": ["TASK_SLUG", "TASK_TITLE", "DOMAIN", "TARGET_FILE", "PUBLIC_CONTRACT", "SAMPLE_COMMAND"],
+  "package_files": [
+    "README.md", "instruction.md", "task.toml", "environment/Dockerfile",
+    "solution/solve.sh", "tests/test.sh"
+  ],
+  "lanes": {
+    "architect": "selects a domain blueprint and four compatible hardness clusters",
+    "builder": "fills instruction, starter, and package metadata",
+    "oracle": "implements the reference and independently derives expected answers",
+    "adversary": "adds semantic, scale, mutation, and ambiguity tests",
+    "auditor": "runs Oracle, NOP, hygiene, freeze, and calibration summaries"
+  }
+}

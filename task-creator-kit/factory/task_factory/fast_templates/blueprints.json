@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "blueprints": [
+    {"id":"scientific-replay","domain":"ML and scientific computing","shape":"repair an incremental numerical engine with revisions, exact boundary rules, and batch/stream equivalence","starter_defects":["numerically unstable merge","incorrect rollback state","non-canonical special values"],"preferred_clusters":["exactness","history","scale","serialization"]},
+    {"id":"persistent-index","domain":"Algorithms and performance","shape":"repair a persistent query index supporting branching updates and aggregate queries","starter_defects":["quadratic rebuild","aliasing across versions","off-by-one interval composition"],"preferred_clusters":["history","scale","invariants","canonical-output"]},
+    {"id":"signed-artifact-chain","domain":"Security","shape":"repair offline verification of a signed artifact graph with delegation and revocation","starter_defects":["scope confusion","revocation ordering","ambiguous canonical bytes"],"preferred_clusters":["canonical-output","history","adversarial-input","graph-semantics"]},
+    {"id":"transactional-repair","domain":"Debugging and repo repair","shape":"repair a deployed state machine whose snapshots, retries, and recovery disagree","starter_defects":["partial commit","retry duplication","snapshot/live divergence"],"preferred_clusters":["history","invariants","fault-recovery","scale"]},
+    {"id":"layered-config-reconcile","domain":"Systems and DevOps","shape":"repair deterministic reconciliation of layered configuration, tombstones, and dependency order","starter_defects":["precedence inversion","cycle mishandling","nondeterministic emission"],"preferred_clusters":["graph-semantics","canonical-output","history","scale"]},
+    {"id":"late-event-compaction","domain":"Data engineering","shape":"repair event-time compaction with corrections, watermarks, and exact aggregates","starter_defects":["late-event loss","correction double count","unbounded replay"],"preferred_clusters":["history","exactness","scale","fault-recovery"]},
+    {"id":"browser-trace-reducer","domain":"Web and browser workflows","shape":"repair reduction of navigation, frame, redirect, and cancellation traces into canonical sessions","starter_defects":["frame identity collision","redirect ownership","quadratic ancestry walk"],"preferred_clusters":["graph-semantics","history","scale","canonical-output"]}
+  ]
+}

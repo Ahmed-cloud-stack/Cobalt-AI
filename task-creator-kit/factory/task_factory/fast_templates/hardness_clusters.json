@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "selection_rule": "Choose at least four compatible clusters. At least two must be semantic. Performance alone never qualifies.",
+  "clusters": {
+    "exactness":{"public_contract":"Specify rounding, rational normalization, overflow, and exceptional values explicitly.","test_families":["large coprime operands","cancellation after merge","negative zero and boundary ties"]},
+    "history":{"public_contract":"Define branching revisions, rollback visibility, and identity across forks.","test_families":["fork then mutate both branches","rollback followed by replay","deep version ancestry"]},
+    "scale":{"public_contract":"Publish realistic maximum sizes and resource expectations.","test_families":["deep non-recursive input","sparse huge coordinates","nested adversarial access pattern"]},
+    "serialization":{"public_contract":"Define a machine-checkable canonical representation.","test_families":["huge integers","stable key ordering","escaped and Unicode identifiers"]},
+    "canonical-output":{"public_contract":"Define ordering and tie-breaking independently of implementation.","test_families":["equal-priority ties","permuted input","hash-seed independence"]},
+    "invariants":{"public_contract":"State conservation and cross-view consistency rules.","test_families":["metamorphic split/merge","equivalent operation sequences","snapshot versus live view"]},
+    "graph-semantics":{"public_contract":"Define cycles, reachability, ownership, and deterministic traversal.","test_families":["diamond sharing","cycle with revocation","deep chain and wide fanout"]},
+    "adversarial-input":{"public_contract":"Define rejection behavior and atomicity for malformed input.","test_families":["duplicate identities","truncation at every boundary","valid prefix plus invalid suffix"]},
+    "fault-recovery":{"public_contract":"Define crash points, idempotency, and restart-visible state.","test_families":["failure between write and commit","repeat recovery","corrupt newest snapshot"]}
+  },
+  "gates":[
+    "reference passes every check",
+    "untouched starter fails meaningful semantic checks",
+    "each stated public requirement is exercised",
+    "every hidden check is derivable from the public contract",
+    "large cases use analytical or independently implemented expectations",
+    "blind attempts never receive tests, solution, digests, or repository history"
+  ]
+}

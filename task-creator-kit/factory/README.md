@@ -1,6 +1,6 @@
 # Harbor Task-Creator Factory
 
-A local web control room and resumable multi-agent orchestrator for producing and evaluating Harbor repair-task candidates. It runs batches through a fixed 20-stage pipeline, records every job and event in SQLite, and supports any command-line agent plus an included OpenAI-compatible worker.
+A local one-click factory that uses five API agents concurrently with prebuilt Harbor templates. It targets roughly five minutes for one generated candidate; slower executable Oracle/NOP and blind frontier calibration remain separate proof stages.
 
 This is a factory controller, not a promise that proxy-model calibration perfectly predicts portal results. Oracle, NOP, mutation, ambiguity review, and genuine-failure review remain mandatory gates. A `0/5` proxy result is evidence—not a guarantee—against different frontier models.
 
@@ -10,11 +10,11 @@ Install Docker with Compose, clone the repository, then from this directory:
 
 ```bash
 cp .env.example .env
-# Edit .env and set a newly rotated TASK_FACTORY_API_KEY.
+# Edit .env and set five newly rotated TASK_FACTORY_API_KEY_1..5 values.
 docker compose up --build -d
 ```
 
-Open <http://localhost:8000>, choose a domain and candidate count, and click **Start batch**. State survives restarts in the `factory-data` volume.
+Open <http://localhost:8000>, choose a domain, and click **Create task**. Use one candidate for the fastest result.
 
 Do not commit `.env`, paste credentials into prompts, or expose port 8000 publicly. The Compose file binds only to localhost. The Docker socket gives the factory high privilege on the local machine, so run only trusted factory code.
 
@@ -27,15 +27,18 @@ Configuration is read only at runtime:
 
 ```bash
 export TASK_FACTORY_BASE_URL=https://token.sensenova.ai/v1
-export TASK_FACTORY_API_KEY='your-rotated-key'
+export TASK_FACTORY_API_KEY_1='rotated-key-1'
+# Repeat through TASK_FACTORY_API_KEY_5.
 export TASK_FACTORY_MODEL=sensenova-6.8-flash
 ```
 
-The API key is never stored in SQLite or emitted in adapter commands. Rotate any key previously posted in chat before use.
+Keys are never returned by the API or written to generated artifacts. Rotate every key previously posted in chat before use.
 
-## Twenty stages
+## Five-agent fast path
 
-The controller creates two concepts, selects a design, writes the public specification, independently builds reference/starter/verifier/stress artifacts, integrates them, runs Oracle/NOP/mutation gates, freezes hashes, performs five sequential blind attempts, reviews genuine failures and hardening evidence, then packages an accepted candidate.
+Architect, builder, independent verifier, adversary, and packager calls run concurrently. A lead synthesis creates the complete package, then deterministic checks cover required files, README sections, size, tmux, network configuration, forbidden Compose fields, hygiene, and secrets.
+
+Generated code is not executed directly on the host. The downloaded report therefore labels container Oracle/NOP and blind calibration as pending. This prevents a fast generation shortcut from being mistaken for proven `0/5` frontier difficulty.
 
 Each job receives its own directory and only authorized predecessor summaries. The included worker confines file tools to that directory. For adversarial or untrusted models, run adapters inside an OS/container sandbox as well; application-level path checks are not a security boundary.
 

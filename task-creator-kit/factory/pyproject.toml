@@ -9,3 +9,5 @@ task-factory-web = "task_factory.service:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+[tool.setuptools.package-data]
+task_factory = ["static/*", "fast_templates/*.json", "fast_templates/package/**/*"]
