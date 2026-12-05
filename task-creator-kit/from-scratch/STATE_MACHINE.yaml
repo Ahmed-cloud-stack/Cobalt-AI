@@ -1,0 +1,27 @@
+version: 1
+initial: DRAFT
+terminal: [PROXY_INVALID, PROXY_REJECTED, PROXY_QUALIFIED, PORTAL_REJECTED, PORTAL_QUALIFIED]
+transitions:
+  DRAFT: {concepts_created: CONCEPT_REVIEW}
+  CONCEPT_REVIEW: {concept_selected: SPECIFICATION, concept_rejected: PROXY_REJECTED}
+  SPECIFICATION: {public_contract_valid: REFERENCE_BUILD}
+  REFERENCE_BUILD: {reference_built: VERIFIER_BUILD}
+  VERIFIER_BUILD: {independent_verifier_built: PACKAGE_VALIDATION}
+  PACKAGE_VALIDATION: {all_package_gates_pass: ORACLE_VALID, gate_failed: PROXY_REJECTED}
+  ORACLE_VALID: {oracle_reward_one: NOP_VALID, oracle_failed: PROXY_REJECTED}
+  NOP_VALID: {nop_reward_zero: FROZEN, nop_failed: PROXY_REJECTED}
+  FROZEN: {manifest_verified: CALIBRATING}
+  CALIBRATING: {five_valid_attempts: CALIBRATION_REVIEW, attempts_unobtainable: PROXY_INVALID}
+  CALIBRATION_REVIEW:
+    zero_or_one_pass_and_genuine: PROXY_QUALIFIED
+    two_or_more_pass: HARDENING
+    unfair_or_ambiguous: PROXY_REJECTED
+    invalid_evidence: PROXY_INVALID
+  HARDENING: {new_version_created: PACKAGE_VALIDATION, hardening_exhausted: PROXY_REJECTED}
+  PROXY_QUALIFIED: {portal_passed: PORTAL_QUALIFIED, portal_failed: PORTAL_REJECTED}
+invariants:
+  - qualification_requires_exactly_five_valid_attempts
+  - qualification_requires_final_oracle_and_nop
+  - material_change_invalidates_calibration
+  - infrastructure_failure_never_counts_as_solver_failure
+  - portal_status_requires_recorded_portal_result

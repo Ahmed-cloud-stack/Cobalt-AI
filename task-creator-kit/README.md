@@ -4,6 +4,10 @@ Reusable workflow for designing, verifying, calibrating, and publishing Harbor r
 
 Start with [the playbook](docs/Hard_Task_Creation_Playbook.pdf), then read [HANDOFF.md](HANDOFF.md).
 
+To build a new one-click factory application from an empty repository, copy the
+entire [`from-scratch/`](from-scratch/) directory into that repository and give
+Cursor the prompt in `from-scratch/CURSOR_START.md`.
+
 ## Workflow
 
 1. Copy `templates/task` to a scratch package.

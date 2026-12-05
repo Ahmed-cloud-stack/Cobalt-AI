@@ -1,0 +1,14 @@
+version: 1
+artifacts: [concept_registry, concepts, instruction, readme, starter, reference, reference_transcript, tests, verifier, expected, manifest, gate_results, attempts, sibling_attempts, database, git_history, hardening_notes]
+roles:
+  designer: {read: [concept_registry], write: [concepts]}
+  selector: {read: [concept_registry, concepts], write: [concepts]}
+  specification: {read: [concepts], write: [instruction, readme, starter]}
+  reference: {read: [instruction, readme, starter], write: [reference, reference_transcript]}
+  verifier: {read: [instruction, readme, starter], write: [tests, verifier, expected]}
+  red_team: {read: [instruction, readme, starter, tests, verifier, gate_results], write: [gate_results]}
+  solver: {read: [instruction, readme, starter], write: [attempts]}
+  failure_reviewer: {read: [instruction, readme, attempts, gate_results], write: [attempts]}
+  supervisor: {read: ['*'], write: [manifest, gate_results, database, hardening_notes]}
+default: deny
+audit_all_access: true
