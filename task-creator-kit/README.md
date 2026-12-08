@@ -23,4 +23,8 @@ Cursor the prompt in `from-scratch/CURSOR_START.md`.
 
 For non-portal models, first qualify each model/runner against known portal-easy sentinels and hard anchors. See [portal-proxy calibration](docs/PORTAL_PROXY_CALIBRATION.md) and run `scripts/proxy-calibrator.py`. Unqualified models cannot provide hardness evidence.
 
+For an immediate model-free structural decision, run
+`python3 scripts/hardness-score.py TASK_OR_ZIP`; see
+[`docs/OFFLINE_HARDNESS_SCORE.md`](docs/OFFLINE_HARDNESS_SCORE.md).
+
 The kit deliberately contains no task solution.
